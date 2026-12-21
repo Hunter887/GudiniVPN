@@ -12,7 +12,7 @@ partial class Gudini {
   return !closing&&!exitRequested&&!busy&&!stopping&&!switchingServer&&win.IsEnabled;
  }
  static void RestartGudini(){
-  if(!CanRestart())return;
+  if(!CanRestart()||downloadingUpdate)return;
   if(running&&Net.Kill){
    RestoreWindow();
    if(MessageBox.Show(win,"При перезапуске VPN и Kill Switch отключатся. До нового подключения трафик может идти напрямую. Продолжить?","Перезапустить Gudini",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes||!CanRestart())return;
@@ -31,6 +31,7 @@ partial class Gudini {
     if(restartSession.cleanupFailed)throw new TimeoutException();
    }
    if(!testing){
+    if(pendingUpdate!=null){StartUpdateWorker();return true;}
     var start=new System.Diagnostics.ProcessStartInfo(typeof(Gudini).Assembly.Location){
      WorkingDirectory=AppDomain.CurrentDomain.BaseDirectory,UseShellExecute=false
     };
@@ -55,6 +56,7 @@ partial class Gudini {
   if(win.WindowState==WindowState.Minimized)win.WindowState=beforeHide;
   if(!testing)win.Activate();
   Log("Окно восстановлено");
+  OfferUpdate();
  }
  static void ExitGudini(){
   if(closing)return;
@@ -65,7 +67,7 @@ partial class Gudini {
   if(tray==null||closing)return;
   string caption="Gudini · "+state.Text;
   if(tray.Text!=caption)tray.Text=caption;
-  trayRestart.Enabled=CanRestart();
+  trayRestart.Enabled=CanRestart()&&!downloadingUpdate;
   string action=toggle.Content.ToString();
   if(trayToggle.Text!=action)trayToggle.Text=action;
   trayToggle.Enabled=toggle.IsEnabled&&!stopping&&(!busy||running);

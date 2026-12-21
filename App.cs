@@ -20,7 +20,7 @@ using Map=System.Collections.Generic.Dictionary<string,object>;
 [assembly:System.Reflection.AssemblyTitle("Gudini")]
 [assembly:System.Reflection.AssemblyProduct("Gudini")]
 [assembly:System.Reflection.AssemblyVersion("1.7.0.0")]
-[assembly:System.Reflection.AssemblyFileVersion("1.7.0.18")]
+[assembly:System.Reflection.AssemblyFileVersion("1.7.0.19")]
 [assembly:System.Reflection.AssemblyInformationalVersion("1.7")]
 partial class Gudini {
  [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h,int id,ref int value,int size);
@@ -186,8 +186,9 @@ partial class Gudini {
   IndicateConnection(false);
  }
  [STAThread] static int Main(string[] args){
-  System.Net.ServicePointManager.SecurityProtocol=(System.Net.SecurityProtocolType)0;
+  System.Net.ServicePointManager.SecurityProtocol=System.Net.SecurityProtocolType.Tls12;
   if(args.Length>0&&(args[0]=="--tunnel"||args[0]=="--tunnel-test"))return TunnelMain(args);
+  if(args.Length>0&&args[0]=="--apply-update")return UpdateWorker.Run(args);
   bool test=args.Contains("--test");
   if(!test&&ElevateStartup(args.Contains("--startup")))return 0;
   if(test)journal=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"test-log.txt");
@@ -203,7 +204,7 @@ partial class Gudini {
    }
   }
 #endif
-  Log("Запуск Gudini 1.7 · сборка 18 · "+Edition);
+  Log("Запуск Gudini 1.7 · сборка 19 · "+Edition);
   try{
    using(var stream=typeof(Gudini).Assembly.GetManifestResourceStream("Main.xaml"))win=(Window)XamlReader.Load(stream);
    var fonts=new Uri(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"core","fonts")+Path.DirectorySeparatorChar);
@@ -354,6 +355,7 @@ partial class Gudini {
    app.SessionEnding+=(s,e)=>exitRequested=true;
    app.Exit+=(s,e)=>DisposeTray();
    StartBehavior(app,args.Contains("--startup"));
+   InitializeUpdates(args);
    app.Run();return FinishRestart()?0:1;
   }catch(Exception e){
    Failure("Приложение",e);if(test)File.WriteAllText("test-error.txt",e.ToString());

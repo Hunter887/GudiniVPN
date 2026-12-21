@@ -200,19 +200,18 @@ partial class Gudini {
   BehaviorSettings();
   Option(2,"\uEA8F","Уведомление о сворачивании","Показывать уведомление при первом сворачивании в трей после запуска.",()=>prefs.Notify,v=>{prefs.Notify=v;notified=false;});
   Option(2,"\uE769","Приостанавливать пинг в трее","Пропускать автоматические замеры, пока окно скрыто в трее.",()=>prefs.PauseHidden,v=>prefs.PauseHidden=v);
-  var version=typeof(Gudini).Assembly.GetName().Version;
-  var update=new Setting{Group=3,Icon="\uE7B8",Title="Gudini v"+version.ToString(2),
-   Description="",Caption="Проверить"};
-  update.Run=()=>{
-   info.Text="Проверка пока недоступна. GitHub Releases ещё не подключён.";
-  };
-  options.Add(update);
+  updateSetting=new Setting{Group=3,Icon="\uE7B8",Title="Gudini v"+CurrentBuild,
+   Description="",Caption="Проверить",Run=ManualUpdate};
+  options.Add(updateSetting);
+  Find<Button>("UpdateLater").Click+=(s,e)=>DismissUpdate();
+  Find<Button>("InstallUpdate").Click+=(s,e)=>DownloadUpdate();
   MiscOptions();
   query.TextChanged+=(s,e)=>ShowOptions();
   Find<Button>("ClearQuery").Click+=(s,e)=>{query.Clear();query.Focus();};
   Find<Button>("Settings").Click+=(s,e)=>SetScreen(true);
 
   win.PreviewKeyDown+=(s,e)=>{
+   if(updatePanel!=null){if(e.Key==Key.Escape){e.Handled=true;DismissUpdate();}return;}
    if(diagnosis!=null){if(e.Key==Key.Escape){e.Handled=true;diagnosis.Dismiss();}return;}
    if(RoutingVisible&&e.Key==Key.Escape){LeaveRuleEditor();e.Handled=true;return;}
    if(Find<Grid>("Preferences").Visibility!=Visibility.Visible)return;
@@ -239,8 +238,7 @@ partial class Gudini {
   var card=(DockPanel)((Border)optionsPanel.Children[0]).Child;
   var check=card.Children.OfType<Button>().Single();
   Require((string)check.Content=="Проверить","updates button");
-  check.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));win.UpdateLayout();
-  Require(options.Single(o=>o.Group==3).Description==""&&info.Text.Contains("GitHub Releases"),"reserved update status");
+  TestUpdates(check);
   TestMisc();
   TestBehavior();
   TestNetwork();

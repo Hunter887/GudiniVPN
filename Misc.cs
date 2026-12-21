@@ -154,7 +154,7 @@ partial class Gudini {
    catch(Exception e){Failure("Чтение статистики",e);}
   }
   string[] icons={"\uE9D9","\uE968","\uE9D2","\uE8B7","\uE90F","\uE897","\uE7BA","\uE946"};
-  string[] hints={"События и ошибки ядра в реальном времени","Активные сеансы","За сеанс, сегодня и по дням","Профили, настройки и журналы","Проверить профиль, ядро и доступ в интернет через VPN","Частые вопросы и решения","Удалить подписки, ключи, правила, настройки и историю трафика","Gudini v1.7   ·   сборка 18   ·   "+Edition+"   ·   sing-box 1.14.9   ·   Xray 26.11.9"};
+  string[] hints={"События и ошибки ядра в реальном времени","Активные сеансы","За сеанс, сегодня и по дням","Профили, настройки и журналы","Проверить профиль, ядро и доступ в интернет через VPN","Частые вопросы и решения","Удалить подписки, ключи, правила, настройки и историю трафика","Gudini v1.7   ·   сборка 19   ·   "+Edition+"   ·   sing-box 1.14.9   ·   Xray 26.11.9"};
   for(int i=0;i<miscNames.Length;i++){
    int index=i;
    ActionRow(miscTab,icons[i],miscNames[i],hints[i],"›",()=>OpenMisc(index));
@@ -415,6 +415,7 @@ partial class Gudini {
    Find<Grid>("Root").Children.Remove(layer);
    Find<Grid>("Workspace").IsEnabled=true;
    if(previous!=null)Keyboard.Focus(previous);
+   OfferUpdate();
   }
   void Step(int i,string value,int kind){
    var color=kind==1?new SolidColorBrush(prefs.Light?Color.FromRgb(14,115,91):Color.FromRgb(103,224,182)):

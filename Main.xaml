@@ -367,4 +367,26 @@
 <Border Grid.Row="2" Margin="0,15,0,0" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Tone2C273D}">
 <DockPanel VerticalAlignment="Center"><Ellipse Name="Avatar" Width="30" Height="30" Visibility="Collapsed" Margin="0,0,12,0"/><StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="14,0,0,0"><Ellipse Width="6" Height="6" Fill="{DynamicResource ToneAB8BF9}" Margin="0,0,8,0"/><TextBlock Foreground="{DynamicResource ToneA79EC0}" FontSize="12" FontWeight="SemiBold" Name="ModeLabel">VLESS   /   TUN</TextBlock></StackPanel><TextBlock Name="Info" Style="{StaticResource hint}" VerticalAlignment="Center"/></DockPanel></Border>
 </Grid>
+<Grid Name="UpdatePanel" Visibility="Collapsed" Background="#AD080610">
+ <Border Width="490" VerticalAlignment="Center" HorizontalAlignment="Center" Padding="26" CornerRadius="22" Background="{DynamicResource Tone191726}" BorderBrush="{DynamicResource Tone50426B}" BorderThickness="1">
+  <StackPanel>
+   <DockPanel>
+    <Border Width="48" Height="48" Margin="0,0,14,0" CornerRadius="15" Background="{DynamicResource Tone30234D}">
+     <TextBlock FontFamily="Segoe MDL2 Assets" FontSize="23" Text="&#xE896;" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource ToneCBB6FF}"/>
+    </Border>
+    <StackPanel VerticalAlignment="Center">
+     <TextBlock FontWeight="Bold" FontSize="22">Доступно обновление</TextBlock>
+     <TextBlock Name="UpdateVersion" Foreground="{DynamicResource ToneCBB6FF}" FontWeight="SemiBold"/>
+    </StackPanel>
+   </DockPanel>
+   <TextBlock Name="UpdateStatus" Margin="0,20,0,10" Foreground="{DynamicResource ToneBBA4EE}" TextWrapping="Wrap"/>
+   <TextBlock TextWrapping="Wrap" LineHeight="22">После загрузки Gudini отключит VPN и перезапустится. Подписки и настройки сохранятся. До подключения VPN трафик может идти напрямую.</TextBlock>
+   <ProgressBar Name="UpdateProgress" Height="6" Foreground="{DynamicResource ToneB69BFF}" Background="{DynamicResource Tone38304C}" Visibility="Collapsed" Margin="0,17,0,0" Maximum="100"/>
+   <StackPanel HorizontalAlignment="Right" Orientation="Horizontal" Margin="0,22,0,0">
+    <Button Name="UpdateLater" Height="40" Margin="0,0,10,0">Позже</Button>
+    <Button Name="InstallUpdate" Height="40" Background="{DynamicResource Accent}" Foreground="#211437">Обновить и перезапустить</Button>
+   </StackPanel>
+  </StackPanel>
+ </Border>
+</Grid>
 </Grid></Window>

@@ -22,6 +22,8 @@
 !/Settings.cs
 !/Tray.cs
 !/Tunnel.cs
+!/Updates.cs
+!/UpdateWorker.cs
 
 !/packaging/
 /packaging/*

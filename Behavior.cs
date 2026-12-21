@@ -58,7 +58,7 @@ partial class Gudini {
  static bool switchingServer;
  static string pendingServer;
  static void Shortcut(int id){
-  if(closing||!prefs.Hotkeys)return;
+  if(closing||!prefs.Hotkeys||updatePanel!=null)return;
   if(id==toggleId){if(toggle.IsEnabled&&(!busy||running))Connect();return;}
   if(links.Count<2)return;
   var order=all.OrderBy(PingOrder).Select(n=>n.Index).ToList();
