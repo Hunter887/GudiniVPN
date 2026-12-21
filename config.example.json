@@ -1,0 +1,13 @@
+{
+  "AutoConnect": false,
+  "AutoSubscriptions": false,
+  "ToTray": true,
+  "Network": {
+    "Tun": true,
+    "Proxy": false,
+    "Admin": true,
+    "Resolver": 0,
+    "Lan": false,
+    "Kill": false
+  }
+}
