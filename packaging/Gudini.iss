@@ -1,11 +1,12 @@
 ﻿[Setup]
 AppId={{AA053228-37C3-42BF-8B1A-F265A8DF2F67}
 AppName=Gudini
-AppVersion=1.7
+AppVersion=1.8
 AppPublisher=Gudini
-VersionInfoVersion=1.7.0.20
+VersionInfoVersion=1.8
+VersionInfoTextVersion=1.8
 VersionInfoProductName=Gudini
-VersionInfoDescription=Установка Gudini 1.7 для Windows x64
+VersionInfoDescription=Установка Gudini 1.8 для Windows x64
 DefaultDirName={localappdata}\Programs\Gudini
 DefaultGroupName=Gudini
 DisableProgramGroupPage=yes
@@ -17,7 +18,7 @@ MinVersion=10.0
 WizardStyle=modern
 SetupIconFile=..\Gudini.ico
 UninstallDisplayIcon={app}\Gudini.exe
-OutputDir=..\release\Gudini-1.7-Windows-x64
+OutputDir=..\release\Gudini-1.8-Windows-x64
 OutputBaseFilename=setup
 Compression=lzma2/normal
 SolidCompression=yes

@@ -1,4 +1,4 @@
-﻿<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Gudini 1.7" Background="Transparent" Foreground="{DynamicResource ToneF6F4FF}" FontSize="14" Width="1060" Height="754" MinWidth="930" MinHeight="680" WindowStartupLocation="CenterScreen" UseLayoutRounding="True" TextOptions.TextFormattingMode="Ideal">
+﻿<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Gudini 1.8" Background="Transparent" Foreground="{DynamicResource ToneF6F4FF}" FontSize="14" Width="1060" Height="778" MinWidth="930" MinHeight="680" WindowStartupLocation="CenterScreen" UseLayoutRounding="True" TextOptions.TextFormattingMode="Ideal">
 <Window.Resources>
 <ControlTemplate x:Key="ResolverPopup" TargetType="ContextMenu">
  <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="13" Padding="5">
@@ -109,9 +109,11 @@
 <Border Name="Surface" IsHitTestVisible="False"/>
 <Border Name="Wallpaper" IsHitTestVisible="False" Opacity=".24"/>
 <Border Name="Aurora" IsHitTestVisible="False"/>
-<Grid Name="Workspace" Margin="30,0">
+<Border Name="WinterLights" Height="55" VerticalAlignment="Top" IsHitTestVisible="False"/>
+<Border Name="SnowBank" Height="24" VerticalAlignment="Bottom" IsHitTestVisible="False"/>
+<Grid Name="Workspace" Margin="30,19,30,5">
 <Grid.RowDefinitions><RowDefinition Height="86"/><RowDefinition/><RowDefinition Height="58"/></Grid.RowDefinitions>
-<StackPanel Orientation="Horizontal" VerticalAlignment="Center"><Viewbox Width="39" Height="39"><Canvas Width="44" Height="44"><Path Fill="{DynamicResource ToneB69BFF}" Data="M26.8 9.4 A13 13 0 1 0 33 26 H21 V19 H42 A21 21 0 1 1 27 0.88 Z"/><Path Fill="{DynamicResource ToneF3EFFF}" Data="M36 0 Q37 7 44 8 Q37 9 36 16 Q35 9 28 8 Q35 7 36 0 Z"/></Canvas></Viewbox><TextBlock Margin="11,0,9,2" FontSize="28" FontWeight="ExtraBold">Gudini</TextBlock><Border Background="{DynamicResource Tone221E35}" CornerRadius="7" VerticalAlignment="Center" Padding="7,3"><TextBlock FontSize="12" Foreground="{DynamicResource ToneC3B4E7}" FontWeight="SemiBold">1.7</TextBlock></Border></StackPanel>
+<StackPanel Orientation="Horizontal" VerticalAlignment="Center"><Viewbox Width="39" Height="39"><Canvas Width="44" Height="44"><Path Fill="{DynamicResource ToneB69BFF}" Data="M26.8 9.4 A13 13 0 1 0 33 26 H21 V19 H42 A21 21 0 1 1 27 0.88 Z"/><Path Fill="{DynamicResource ToneF3EFFF}" Data="M36 0 Q37 7 44 8 Q37 9 36 16 Q35 9 28 8 Q35 7 36 0 Z"/></Canvas></Viewbox><TextBlock Margin="11,0,9,2" FontSize="28" FontWeight="ExtraBold">Gudini</TextBlock><Border Background="{DynamicResource Tone221E35}" CornerRadius="7" VerticalAlignment="Center" Padding="7,3"><TextBlock FontSize="12" Foreground="{DynamicResource ToneC3B4E7}" FontWeight="SemiBold">1.8</TextBlock></Border></StackPanel>
 <Border Name="RefreshNotice" Visibility="Collapsed" IsHitTestVisible="False"
  HorizontalAlignment="Center" VerticalAlignment="Center" Margin="178,0,519,0"
  Background="{DynamicResource Tone30234D}" BorderBrush="{DynamicResource ToneAB8BF9}" BorderThickness="1" CornerRadius="16" Padding="10,8,10,8" TextElement.FontSize="12"
@@ -228,6 +230,36 @@
 <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="SwitchArea" Property="Stroke" Value="#F8F3FF"/></Trigger>
 <Trigger Property="IsPressed" Value="True"><Setter TargetName="SwitchArea" Property="Fill" Value="#33211437"/></Trigger>
 </ControlTemplate.Triggers></ControlTemplate></Button.Template></Button>
+<Canvas Name="WinterHat" Width="244" Height="244" IsHitTestVisible="False">
+ <Canvas.CacheMode><BitmapCache RenderAtScale="2"/></Canvas.CacheMode>
+ <Canvas.RenderTransform><RotateTransform Angle="14" CenterX="122" CenterY="122"/></Canvas.RenderTransform>
+ <Canvas.Resources>
+  <LinearGradientBrush x:Key="SnowFur" StartPoint="0.45,0" EndPoint="0.55,1">
+   <GradientStop Color="#FFFFFF" Offset="0"/><GradientStop Color="#FFFBFF" Offset=".44"/>
+   <GradientStop Color="#E3E5FF" Offset=".78"/><GradientStop Color="#B8B6E8" Offset="1"/>
+  </LinearGradientBrush>
+  <RadialGradientBrush x:Key="Velvet" Center=".35,.17" GradientOrigin=".35,.17" RadiusX=".62" RadiusY=".89">
+   <GradientStop Color="#FF6859" Offset="0"/><GradientStop Color="#FF333D" Offset=".43"/>
+   <GradientStop Color="#DE1232" Offset=".77"/><GradientStop Color="#971336" Offset="1"/>
+  </RadialGradientBrush>
+ </Canvas.Resources>
+ <Path Fill="#60201243" Data="M56,83 Q44,77 59,65 C91,37 148,31 187,63 Q205,82 184,88 Q119,42 56,83Z"/>
+ <Canvas>
+ <Canvas.RenderTransform><ScaleTransform CenterY="65" ScaleY="1.28"/></Canvas.RenderTransform>
+ <Path Fill="{StaticResource Velvet}" Stroke="#A31A32" StrokeThickness=".85" Data="M59,68 C64,48 76,29 103,17 C121,9 137,6 154,8 C181,9 202,26 211,56 L195,66 Q183,46 164,42 L181,65 Q132,34 59,68Z"/>
+ <Path Fill="#B50932" Data="M152 13 Q177 17 182 37 Q185 52 197 59 L180 60 C165 47 160 24 152 13Z"/>
+ <Path Fill="{StaticResource Velvet}" Stroke="#FF8275" StrokeThickness=".65" Data="M57 73 C65 40 86 19 123 11 C144 6 163 7 177 14 Q158 11 167 31 L186 72 Q132 32 57 73Z"/>
+ <Path Fill="#920C32" Opacity=".55" Data="M159 17 Q153 32 145 48 L165 54 Q155 38 159 17Z M67 56 Q90 30 114 25 Q92 37 86 53Z"/>
+ <Path Stroke="#FFD4AD" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Opacity=".55" Data="M84 37 Q102 18 136 13 M180 19 Q195 26 201 43"/>
+ <Path Fill="#FFBEC3" Opacity=".37" Data="M105 45 Q130 27 147 25 Q134 32 129 45Z"/>
+ <Path RenderTransform="1,0,0,0.8,0,4" Stroke="#FFF3E9" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Opacity=".96" Data="M121 20 V40 M112.34 25 L129.66 35 M112.34 35 L129.66 25 M118 22 L121 25 124 22 M118 38 L121 35 124 38 M112 29 L116.7 27.5 115 23 M130 31 L125.3 32.5 127 37 M115 37 L116.7 32.5 112 31 M127 23 L125.3 27.5 130 29"/>
+ <Path Fill="#FFF2DF" Data="M96 39 l1 -3 1 3 3 1 -3 1 -1 3 -1 -3 -3 -1Z M143 20l1 -3 1 3 3 1 -3 1 -1 3 -1 -3 -3 -1Z"/>
+ </Canvas>
+ <Path Fill="{StaticResource SnowFur}" Stroke="#FFFAFF" StrokeThickness=".8" Data="M52 64 Q50 58 58 56 Q60 50 68 50 Q71 45 77 46 Q82 40 89 42 Q96 37 103 39 Q109 35 116 38 Q123 34 130 38 Q138 36 144 40 Q151 38 157 43 Q163 42 169 47 Q176 46 179 52 Q188 52 189 59 Q198 64 193 71 Q194 80 187 81 Q183 87 175 82 Q169 83 164 77 Q158 78 154 73 Q148 74 143 69 Q137 71 131 67 Q124 69 119 66 Q113 69 106 68 Q100 72 94 71 Q89 76 83 75 Q79 81 72 80 Q66 87 60 84 Q51 86 50 78 Q44 72 52 64 Z"/>
+ <Path Stroke="White" StrokeThickness="4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Opacity=".85" Data="M56 65 Q64 56 78 52 M85 49 Q113 37 145 45 M157 49 L170 55"/>
+ <Path Fill="{StaticResource SnowFur}" Stroke="#FFFFFF" StrokeThickness=".8" Data="M194 53 Q197 46 203 49 Q208 44 213 49 Q221 47 222 54 Q230 55 227 62 Q232 69 225 72 Q225 80 217 79 Q212 86 206 81 Q200 85 196 78 Q188 78 189 70 Q183 65 189 60 Q187 54 194 53Z"/>
+ <Ellipse Fill="White" Width="18" Height="15" Canvas.Left="194" Canvas.Top="52"/>
+</Canvas>
 </Grid></Viewbox></Grid>
 <StackPanel VerticalAlignment="Bottom" Margin="0,0,0,9">
 <TextBlock Name="State" FontWeight="Bold" HorizontalAlignment="Center" FontSize="28">Отключено</TextBlock>
@@ -370,7 +402,7 @@
 <Grid Name="UpdatePanel" Visibility="Collapsed" Background="#AD080610">
  <Border Width="490" VerticalAlignment="Center" HorizontalAlignment="Center" Padding="26" CornerRadius="22" Background="{DynamicResource Tone191726}" BorderBrush="{DynamicResource Tone50426B}" BorderThickness="1">
   <StackPanel>
-   <DockPanel>
+   <DockPanel Margin="0,0,0,18">
     <Border Width="48" Height="48" Margin="0,0,14,0" CornerRadius="15" Background="{DynamicResource Tone30234D}">
      <TextBlock FontFamily="Segoe MDL2 Assets" FontSize="23" Text="&#xE896;" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource ToneCBB6FF}"/>
     </Border>
@@ -379,7 +411,7 @@
      <TextBlock Name="UpdateVersion" Foreground="{DynamicResource ToneCBB6FF}" FontWeight="SemiBold"/>
     </StackPanel>
    </DockPanel>
-   <TextBlock Name="UpdateStatus" Margin="0,20,0,10" Foreground="{DynamicResource ToneBBA4EE}" TextWrapping="Wrap"/>
+   <TextBlock Name="UpdateStatus" Visibility="Collapsed" Margin="0,0,0,10" Foreground="{DynamicResource ToneBBA4EE}" TextWrapping="Wrap"/>
    <TextBlock TextWrapping="Wrap" LineHeight="22">После загрузки Gudini отключит VPN и перезапустится. Подписки и настройки сохранятся. До подключения VPN трафик может идти напрямую.</TextBlock>
    <ProgressBar Name="UpdateProgress" Height="6" Foreground="{DynamicResource ToneB69BFF}" Background="{DynamicResource Tone38304C}" Visibility="Collapsed" Margin="0,17,0,0" Maximum="100"/>
    <StackPanel HorizontalAlignment="Right" Orientation="Horizontal" Margin="0,22,0,0">

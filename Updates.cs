@@ -136,8 +136,8 @@ partial class Gudini {
   if(!offerPending||closing||availableUpdate==null||updatePanel!=null||!win.IsVisible||win.WindowState==WindowState.Minimized||!win.IsEnabled||diagnosis!=null)return;
   offerPending=false;
   Find<Button>("InstallUpdate").Content="Обновить и перезапустить";
-  Find<TextBlock>("UpdateVersion").Text="Gudini  "+CurrentBuild+"   →   "+availableUpdate.version;
-  Find<TextBlock>("UpdateStatus").Text="GitHub Releases   ·   "+Edition+" x64   ·   "+SizeText(availableUpdate.asset.size);
+  Find<TextBlock>("UpdateVersion").Text="Gudini  "+CurrentBuild+"   →   "+availableUpdate.version+"   ·   "+SizeText(availableUpdate.asset.size);
+  Find<TextBlock>("UpdateStatus").Visibility=Visibility.Collapsed;
   Find<Grid>("UpdatePanel").Visibility=Visibility.Visible;
   Find<Grid>("Workspace").IsEnabled=false;
   Find<Button>("UpdateLater").Focus();
@@ -153,6 +153,7 @@ partial class Gudini {
   if(availableUpdate==null){DismissUpdate();CheckUpdates(true);return;}
   var update=availableUpdate;
   var status=Find<TextBlock>("UpdateStatus");
+  status.Visibility=Visibility.Visible;
   var bar=Find<ProgressBar>("UpdateProgress");
   var later=Find<Button>("UpdateLater");
   var install=Find<Button>("InstallUpdate");
@@ -209,8 +210,8 @@ partial class Gudini {
  static void TestUpdates(Button check){
   check.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
   Require(updateSetting.Description=="У вас последняя версия","manual updates");
-  var next=new Version(CurrentBuild.Major,CurrentBuild.Minor,0,CurrentBuild.Revision+1);
-  var test=new ReleaseInfo{tag_name="v"+next,draft=false,prerelease=false,assets=new[]{"setup.exe","Gudini-1.7-Portable-x64.zip"}.Select(n=>new ReleaseFile{
+  var next=new Version(CurrentBuild.Major,CurrentBuild.Minor,Math.Max(0,CurrentBuild.Build)+1);
+  var test=new ReleaseInfo{tag_name="v"+next,draft=false,prerelease=false,assets=new[]{"setup.exe","Gudini-1.8-Portable-x64.zip"}.Select(n=>new ReleaseFile{
    name=n,state="uploaded",digest="sha256:"+new string('a',64),size=48000000,browser_download_url="https://github.com/"+ReleaseRepo+"/releases/download/v"+next+"/"+n}).ToArray()};
   var data=json.Serialize(test);
   Require(Latest(data,next,true)==null&&Latest(data,new Version("99.0"),false)==null,"no downgrade");
@@ -220,7 +221,9 @@ partial class Gudini {
   Require(refused&&!UpdateHost(new Uri("http://github.com"))&&!UpdateHost(new Uri("https://github.com.example.org")),"update host");
   availableUpdate=Latest(data,CurrentBuild,ZipEdition);
   UpdateStatus("Доступно обновление v"+next);offerPending=true;OfferUpdate();win.UpdateLayout();
-  Require(updatePanel!=null,"update prompt");RenderExample("update-offer.png");
+  Require(updatePanel!=null&&Find<TextBlock>("UpdateStatus").Visibility==Visibility.Collapsed,"update prompt");
+  Require(Find<TextBlock>("UpdateVersion").Text.EndsWith(next+"   ·   "+SizeText(availableUpdate.asset.size)),"size beside release version");
+  RenderExample("update-offer.png");
   Find<Button>("UpdateLater").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
   Require(updatePanel==null&&Find<Grid>("Workspace").IsEnabled,"postpone");
   availableUpdate=null;UpdateStatus("");

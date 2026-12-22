@@ -128,7 +128,51 @@ partial class Gudini {
   }
   return IntPtr.Zero;
  }
+ // Frozen tiles repeat at native size without layout or animation timers.
+ static Brush WinterTrim(bool lights){
+  var tile=new DrawingGroup();
+  var bounds=new Rect(0,0,516,lights?55:24);
+  using(var dc=tile.Open()){
+   dc.DrawRectangle(Brushes.Transparent,null,bounds);
+   if(lights){
+    var wire=Geometry.Parse("M0 -3 Q129 33 258 -3 Q387 33 516 -3");
+    dc.DrawGeometry(null,new Pen(new SolidColorBrush(Raw("#382953")),2.8),wire);
+    dc.DrawGeometry(null,new Pen(new SolidColorBrush(Raw("#AE9DD1")),1),wire);
+    var colors=new[]{"#FF5261","#FFC053","#3FF2C4","#55ACFF","#F88CFF","#FFD85A","#59DDFF",
+                     "#AC83FF","#FF557A","#FFB647","#52EDD4","#59ACFF","#FF638D","#FFDA61"};
+    for(int i=0;i<colors.Length;i++){
+     double t=(i%7+.5)/7,x=258*((i/7)+t),y=-3+72*t*(1-t);
+     var color=Raw(colors[i]);
+     var fade=Color.FromArgb(0,color.R,color.G,color.B);
+     var glow=new RadialGradientBrush(Color.FromArgb(195,color.R,color.G,color.B),fade);
+     glow.GradientStops.Insert(1,new GradientStop(Color.FromArgb(65,color.R,color.G,color.B),.36));
+     dc.PushTransform(new RotateTransform(13*Math.Sin(i*4.4)-14*(1-2*t),x,y));
+     dc.PushTransform(new TranslateTransform(x,y));
+     dc.DrawEllipse(glow,null,new Point(0,10),19,20);
+     dc.DrawRoundedRectangle(new SolidColorBrush(Raw("#493558")),new Pen(new SolidColorBrush(Raw("#8B729B")),.65),new Rect(-2.8,-1,5.6,6),1.6,1.6);
+     var bulb=new RadialGradientBrush(Colors.White,color){GradientOrigin=new Point(.4,.5),Center=new Point(.4,.5),RadiusX=.48,RadiusY=.68};
+     dc.DrawGeometry(bulb,new Pen(new SolidColorBrush(color),.85),Geometry.Parse("M-2.5 4 C-6 9 -3.4 16 0 16 Q4.8 15 3.8 9 L2.5 4Z"));
+     dc.DrawEllipse(Brushes.White,null,new Point(-.8,9),1.1,2.7);
+     dc.Pop();dc.Pop();
+    }
+   }else{
+    dc.DrawGeometry(new SolidColorBrush(Raw("#AEADDF")),null,Geometry.Parse(
+     "M0 15 C49 15 55 8 88 12 S144 18 184 15 Q224 10 247 15 C273 20 306 5 348 13 Q394 20 433 13 T516 15 V24 H0Z"));
+    dc.DrawGeometry(new LinearGradientBrush(Colors.White,Raw("#C9D1F8"),90),null,Geometry.Parse(
+     "M0 17 C42 17 49 20 79 17 S138 10 169 16 Q217 22 254 15 C288 9 321 19 355 17 S407 11 445 15 Q485 19 516 17 V24 H0Z"));
+    var rng=new Random(1225);
+    for(int i=0;i<60;i++){
+     double r=.35+rng.NextDouble()*.95;
+     dc.DrawEllipse(i%3==0?Brushes.Lavender:Brushes.White,null,new Point(3+rng.NextDouble()*510,5+rng.NextDouble()*15),r,r);
+    }
+   }
+  }
+  var brush=new DrawingBrush(tile){Viewbox=bounds,Viewport=bounds,ViewboxUnits=BrushMappingMode.Absolute,ViewportUnits=BrushMappingMode.Absolute,TileMode=TileMode.Tile};
+  brush.Freeze();return brush;
+ }
  static void SetupFrame(){
+  Find<Border>("WinterLights").Background=WinterTrim(true);
+  Find<Border>("SnowBank").Background=WinterTrim(false);
   win.SourceInitialized+=(s,e)=>HwndSource.FromHwnd(new WindowInteropHelper(win).Handle).AddHook(FrameMessage);
   win.StateChanged+=(s,e)=>AnimateSky();
   win.IsVisibleChanged+=(s,e)=>AnimateSky();

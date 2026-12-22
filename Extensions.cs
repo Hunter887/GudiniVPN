@@ -48,7 +48,7 @@ partial class Gudini {
   req.Timeout=15000;req.ReadWriteTimeout=15000;req.AllowAutoRedirect=false;
   req.AutomaticDecompression=DecompressionMethods.GZip|DecompressionMethods.Deflate;
   req.KeepAlive=false;
-  req.UserAgent="Gudini/1.7 (Windows)";
+  req.UserAgent="Gudini/1.8 (Windows)";
   req.Accept="text/plain, application/octet-stream, */*;q=0.5";
   req.Headers["x-hwid"]=Hwid(url.IdnHost);
   req.Headers["x-device-os"]="Windows";
