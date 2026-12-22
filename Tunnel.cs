@@ -76,6 +76,7 @@ partial class Gudini {
     if(bytes.Length!=size)return 4;
     legacyHwid=reader.ReadBoolean();
     int flags=reader.ReadByte();
+    bool automatic=(flags&128)!=0;
     prefs.Network=new NetworkOptions{Tun=(flags&1)!=0,Proxy=(flags&2)!=0,Ai=(flags&4)!=0,Ru=(flags&8)!=0,
      Retry=(flags&16)!=0,Kill=(flags&32)!=0,Lan=(flags&64)!=0,Resolver=reader.ReadByte()};
     int ruleSize=reader.ReadInt32();
@@ -87,6 +88,10 @@ partial class Gudini {
     prefs.Routing.profiles[0]=profile;
     var meter=new Meter(reader.ReadInt32(),reader.ReadString());
     Net.Normalize();
+    if(automatic){
+     Net.Lan=false;
+     if(Net.Proxy&&(Net.Kill||profile.custom||ProxyProtected())){pipe.WriteByte(17);return 5;}
+    }
     if(!demo&&Net.Tun&&!IsAdmin())return 2;
     string key=Encoding.UTF8.GetString(bytes);
     Array.Clear(bytes,0,bytes.Length);
@@ -165,14 +170,24 @@ partial class Gudini {
            }
            attempt++;ReleaseCores();Thread.Sleep(400);continue;
           }
+          if(!connected&&automatic&&Net.Tun&&!Net.Kill&&!profile.custom&&guard==null&&!ProxyProtected()){
+           // Preflight succeeded and both TUN attempts failed. Recheck before editing Windows settings.
+           ReleaseCores();remoteFallback=0;physicalAdapter=null;attempt=0;
+           Net.Tun=false;Net.Proxy=true;Net.Lan=false;
+           pipe.WriteByte(16);
+           Log("Авто · TUN недоступен, проверяем системный прокси");
+           continue;
+          }
           if(!connected){pipe.WriteByte((byte)(Net.Tun&&outcome==11?15:outcome));return 5;}
           throw new IOException();
          }
          Log("Доступ через VPN проверен");
         }
         attempt=0;
-        if(!demo&&Net.Proxy&&proxy==null)
-         proxy=new ProxyScope(Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Internet Settings",true));
+        if(!demo&&Net.Proxy&&proxy==null){
+         if(automatic&&ProxyProtected()){pipe.WriteByte(17);return 5;}
+         proxy=new ProxyScope(Microsoft.Win32.Registry.CurrentUser.OpenSubKey(InternetSettings,true),automatic);
+        }
         pipe.WriteByte(1);connected=true;failures=0;
         if(simulateDrop){
          simulateDrop=false;
@@ -218,7 +233,10 @@ partial class Gudini {
   readonly string token=Guid.NewGuid().ToString("N");
   readonly NamedPipeServerStream pipe;
   readonly bool demo;
-  readonly byte flags,resolver;
+  volatile byte flags;
+  readonly byte resolver;
+  readonly bool auto,custom;
+  public volatile NetworkPlan plan;
   readonly byte[] ruleData;
   volatile bool cancelled;
   public volatile int status;
@@ -229,7 +247,7 @@ partial class Gudini {
   public volatile int generation;
   public Task task;
   public Session(bool test){
-   demo=test;
+   demo=test;auto=Net.AutoNetwork&&!demo;custom=ActiveRoute.custom;
    flags=(byte)((Net.Tun?1:0)|(Net.Proxy?2:0)|(Net.Ai?4:0)|(Net.Ru?8:0)|(Net.Retry?16:0)|(Net.Kill?32:0)|(Net.Lan?64:0));
    resolver=(byte)Net.Resolver;
    ruleData=Encoding.UTF8.GetBytes(json.Serialize(ActiveRoute));
@@ -241,6 +259,11 @@ partial class Gudini {
   void Run(string key,bool hwid){
    Process worker=null;
    try{
+    if(auto){
+     plan=InspectNetwork((flags&32)!=0,custom);
+     flags=AutomaticFlags(flags,plan);
+     Log("Авто · "+plan.Summary);
+    }
     var self=Process.GetCurrentProcess();
     var psi=new ProcessStartInfo(self.MainModule.FileName,(demo?"--tunnel-test ":"--tunnel ")+token+" "+self.Id){
      UseShellExecute=true,WindowStyle=ProcessWindowStyle.Hidden,WorkingDirectory=AppDomain.CurrentDomain.BaseDirectory
@@ -262,6 +285,11 @@ partial class Gudini {
     while(!cancelled){
      int n=pipe.ReadAsync(signal,0,1).GetAwaiter().GetResult();
      if(n==0){status=3;break;}
+     if(signal[0]==16&&auto&&plan!=null&&plan.allowFallback){
+      flags=(byte)((flags&~1)|2);pingRoute=null;
+      plan=new NetworkPlan{kind=plan.kind,useProxy=true,reason="TUN не прошёл проверку. Только приложения с поддержкой прокси Windows."};
+      continue;
+     }
      if(signal[0]==14){
       var reader=new BinaryReader(pipe,Encoding.UTF8,true);
       pingRoute=new PingRoute(IPAddress.Parse(reader.ReadString()),reader.ReadString());
@@ -400,14 +428,14 @@ partial class Gudini {
   if(config==null||busy)return;
   try{
    string key=links.Count==0?secret.Password.Trim():links[selected];
-   session=new Session(testing);
+   session=new Session(testing);preview=null;
    ResetMeasurements();
    running=true;checkingLink=false;start=DateTime.UtcNow;
    state.Text="Подключение…";toggle.Content="Отменить";endpoint.Text="";
    Find<StackPanel>("Panel").IsEnabled=false;
    RedrawOptions();
-   info.Text=!Net.Tun?"Запуск локального прокси…":IsAdmin()?"Запускается сетевой интерфейс Windows…":"Подтвердите запуск VPN в окне Windows.";
-   Log("Подключение VPN | "+Net.Mode()+" | сервер № "+(Math.Max(0,selected)+1));
+   info.Text=Net.AutoNetwork?"Определяем сеть Windows…":!Net.Tun?"Запуск локального прокси…":IsAdmin()?"Запускается сетевой интерфейс Windows…":"Подтвердите запуск VPN в окне Windows.";
+   Log("Подключение VPN | "+NetworkLabel()+" | сервер № "+(Math.Max(0,selected)+1));
    session.Begin(key,legacyHwid);
   }catch(Exception e){Failure("Запуск VPN",e);Disconnect("Не удалось запустить VPN. Откройте журнал.");}
  }
@@ -429,7 +457,8 @@ partial class Gudini {
    bool blocked=switchingServer&&current!=null&&current.cleanupFailed;
    if(blocked)switchingServer=false;
    ResetWindow(message);
-   stopping=false;RedrawOptions();
+   Find<TextBlock>("ModeLabel").Text="VLESS   /   "+NetworkLabel();
+   stopping=false;if(Net.AutoNetwork&&Find<Grid>("Preferences").IsVisible)PreviewNetwork();RedrawOptions();
    if(!switchingServer&&prefs.AutoPing)Measure();
    if(deferredProfile){deferredProfile=false;string filter=search.Text;LoadActive();search.Text=filter;}
    Find<StackPanel>("Panel").IsEnabled=!busy;
@@ -455,7 +484,9 @@ partial class Gudini {
      state.Text="Подключено";toggle.Content="Отключить";
      if(session.UsesTun){ResetMeasurements();if(prefs.AutoPing)Measure();else MeasureCurrent();}
      Details();
-     info.Text=Net.Mode()+"   ·   "+ProxyAddress+(Net.Kill?"   ·   Kill Switch активен":"");
+     Find<TextBlock>("ModeLabel").Text="VLESS   /   "+NetworkLabel();
+     RedrawOptions();
+     info.Text=Net.AutoNetwork&&session.plan!=null&&session.plan.useProxy?"Системный прокси · только приложения с поддержкой прокси Windows · LAN выключен":NetworkLabel()+"   ·   "+ProxyAddress+(Net.Kill?"   ·   Kill Switch активен":"");
     }
     endpoint.Text=age.ToString(@"hh\:mm\:ss");
     break;
@@ -472,6 +503,7 @@ partial class Gudini {
      start=DateTime.UtcNow;
     }else if(age.TotalSeconds>50)Disconnect("Проверка VPN заняла слишком много времени. Попробуйте другой сервер.");
     break;
+   case 17:Disconnect("Настройки прокси Windows изменились. Подключитесь заново для проверки сети.");break;
    case 13:Disconnect("Через этот сервер сайты не ответили. TUN не запущен. Выберите другой сервер. Код 13.");break;
    case 15:Disconnect("До включения TUN сервер отвечал. Попробуйте системный прокси в «Сети». Код 15.");break;
    case 11:Disconnect("Нет ответа от двух сайтов. Попробуйте другой сервер. Код 11.");break;

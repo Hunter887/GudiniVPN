@@ -62,7 +62,7 @@ partial class Gudini {
   }finally{if(File.Exists(tmp))File.Delete(tmp);}
  }
  static void ApplySettings(){
-  Find<TextBlock>("ModeLabel").Text="VLESS   /   "+Net.Mode();
+  Find<TextBlock>("ModeLabel").Text="VLESS   /   "+NetworkLabel();
   ApplyAppearance();Details();RenderRows();
   foreach(var n in all)n.Set(n.Delay);
   Find<Border>("ChosenFlag").Visibility=prefs.Flags&&config!=null?Visibility.Visible:Visibility.Collapsed;
@@ -82,7 +82,7 @@ partial class Gudini {
   AnimateSky();
   if(show){
    priorMessage=info.Text;info.Text="Изменения сохраняются автоматически на этом компьютере.";
-   query.Clear();ShowOptions();
+   query.Clear();ShowOptions();if(Net.AutoNetwork)PreviewNetwork();
   }else{
    if(info.Text=="Изменения сохраняются автоматически на этом компьютере."||info.Text=="Чтобы изменить сетевой режим, отключите VPN.")info.Text=priorMessage;
    if(info.Text.StartsWith("Крестик "))info.Text=prefs.ToTray?"Крестик сворачивает Gudini в трей.":"Крестик закрывает Gudini и отключает VPN.";
@@ -111,6 +111,7 @@ partial class Gudini {
     if(item.Group!=2)ApplySettings();
     SaveSettings();if(item.Group<=1)RedrawOptions();
     if(item.Group==2)ScheduleSubscriptions();
+    if(item.Group==1&&Net.AutoNetwork&&item.Title!="Автоопределение сети")PreviewNetwork();
    };
    DockPanel.SetDock(control,Dock.Right);line.Children.Add(control);
   }else if(item.Run!=null){
@@ -124,6 +125,20 @@ partial class Gudini {
   if(item.Run==AccessDialog)((TextBlock)labels.Children[1]).Text="Правила TUN для отдельных приложений · "+ActiveRoute.entries.Count(r=>r.kind=="app");
   if(item.Group==1){
    var hint=(TextBlock)labels.Children[1];
+   if(Net.AutoNetwork){
+    var plan=CurrentPlan;
+    if(item.Title=="Автоопределение сети"){
+     hint.Text=plan==null?"Выбор режима перед подключением. LAN выключен.":plan.Summary;
+     hint.TextWrapping=TextWrapping.Wrap;hint.TextTrimming=TextTrimming.None;
+    }
+    if(item.Title=="TUN-режим"||item.Title=="Системный прокси"||item.Title=="Разрешить LAN"){
+     var switcher=line.Children.OfType<CheckBox>().Single();
+     bool proxy=plan!=null&&plan.useProxy;
+     switcher.IsChecked=item.Title=="TUN-режим"?!proxy:item.Title=="Системный прокси"&&proxy;
+     line.IsEnabled=false;line.Opacity=.7;line.ToolTip="Для ручного выбора отключите автоопределение сети.";
+     if(item.Title=="Разрешить LAN")hint.Text="Автоматический режим не открывает прокси другим устройствам.";
+    }
+   }
    if(item.Editor!=null)hint.Text="Адрес сервера · "+String.Join(" → ",ResolverOrder().Select(i=>resolverNames[i]));
    if(item.Caption==ProxyAddress&&Net.Lan){
     var hosts=LanAddresses().Select(a=>a+":"+MixedPort).ToArray();
@@ -170,6 +185,7 @@ partial class Gudini {
    catch(Exception e){Failure("Чтение настроек",e);}
   }
   if(prefs.Network==null)prefs.Network=new NetworkOptions();
+  if(!testing&&!File.Exists(settingsFile)&&!File.Exists(file)&&!File.Exists(collectionFile))Net.AutoNetwork=true;
   InitRouting();
   Net.Normalize();
   descending=prefs.RememberOrder&&prefs.Reverse;
@@ -181,7 +197,7 @@ partial class Gudini {
    content.Children.Add(new TextBlock{Text=tabs[i],Margin=new Thickness(8,0,0,0),VerticalAlignment=VerticalAlignment.Center});
    var b=new Button{Content=content,Height=37,FontSize=13,Margin=new Thickness(0,0,7,8)};
    AutomationProperties.SetName(b,tabs[i]);
-   b.Click+=(s,e)=>{category=idx;query.Clear();ShowOptions();};
+   b.Click+=(s,e)=>{category=idx;query.Clear();ShowOptions();if(idx==1||idx==allTabs)PreviewNetwork();};
    categories.Add(b);Find<WrapPanel>("Categories").Children.Add(b);
   }
   AppearanceOptions();

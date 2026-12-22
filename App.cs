@@ -20,7 +20,7 @@ using Map=System.Collections.Generic.Dictionary<string,object>;
 [assembly:System.Reflection.AssemblyTitle("Gudini")]
 [assembly:System.Reflection.AssemblyProduct("Gudini")]
 [assembly:System.Reflection.AssemblyVersion("1.7.0.0")]
-[assembly:System.Reflection.AssemblyFileVersion("1.7.0.19")]
+[assembly:System.Reflection.AssemblyFileVersion("1.7.0.20")]
 [assembly:System.Reflection.AssemblyInformationalVersion("1.7")]
 partial class Gudini {
  [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h,int id,ref int value,int size);
@@ -204,7 +204,7 @@ partial class Gudini {
    }
   }
 #endif
-  Log("Запуск Gudini 1.7 · сборка 19 · "+Edition);
+  Log("Запуск Gudini 1.7 · сборка 20 · "+Edition);
   try{
    using(var stream=typeof(Gudini).Assembly.GetManifestResourceStream("Main.xaml"))win=(Window)XamlReader.Load(stream);
    var fonts=new Uri(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"core","fonts")+Path.DirectorySeparatorChar);

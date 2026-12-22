@@ -17,9 +17,11 @@ partial class Gudini {
  const int MixedPort=7897;
  const string ProxyAddress="127.0.0.1:7897";
  public sealed class NetworkOptions {
+  public bool AutoNetwork;
   public bool Tun=true,Proxy,Admin=true,Ai,Ru,Retry,Kill,Lan;
   public int Resolver;
   public void Normalize(){
+   if(AutoNetwork){Tun=true;Proxy=false;Lan=false;}
    if(Tun)Proxy=false;else Kill=false;
    if(Kill)Lan=false;
    if(Resolver<0||Resolver>=resolverNames.Length)Resolver=0;
@@ -51,6 +53,9 @@ partial class Gudini {
   }catch(Exception e){Failure("Запуск от администратора",e);return false;}
  }
  static void NetworkSettings(){
+  Option(1,"\uE774","Автоопределение сети","Перед подключением выбирает TUN или системный прокси. Доступ из LAN закрыт.",()=>Net.AutoNetwork,v=>{
+   Net.AutoNetwork=v;Net.Normalize();preview=null;PreviewNetwork();
+  });
   Option(1,"\uEA18","TUN-режим","Для всего компьютера. Требуются права администратора. Отключает системный прокси.",()=>Net.Tun,v=>{Net.Tun=v;Net.Normalize();});
   Option(1,"\uE77B","Всегда запускать от администратора","Windows запросит права при запуске Gudini. Если выключить, запрос появится при включении TUN.",()=>Net.Admin,v=>Net.Admin=v);
   Option(1,"\uE968","Системный прокси","Для приложений с настройками Windows. Отключает TUN.",()=>Net.Proxy,v=>{Net.Proxy=v;if(v)Net.Tun=false;Net.Normalize();});
@@ -255,10 +260,12 @@ partial class Gudini {
  sealed class ProxyScope:IDisposable {
   readonly RegistryKey key;
   readonly Dictionary<string,object> saved=new Dictionary<string,object>();
-  static void Notify(){InternetSetOption(IntPtr.Zero,39,IntPtr.Zero,0);InternetSetOption(IntPtr.Zero,37,IntPtr.Zero,0);}
-  public ProxyScope(RegistryKey target){
+  static void Notify(){if(testing)return;InternetSetOption(IntPtr.Zero,39,IntPtr.Zero,0);InternetSetOption(IntPtr.Zero,37,IntPtr.Zero,0);}
+  public ProxyScope(RegistryKey target,bool automatic=false){
    key=target;
+   if(key==null)throw new UnauthorizedAccessException();
    try{
+    if(automatic&&HasProxySettings(key))throw new InvalidOperationException();
     foreach(var name in new[]{"ProxyServer","ProxyOverride","AutoConfigURL","ProxyEnable"})saved[name]=key.GetValue(name);
     key.SetValue("ProxyServer",ProxyAddress);
     key.SetValue("ProxyOverride","localhost;127.*;[::1]");
@@ -269,8 +276,13 @@ partial class Gudini {
   }
   public void Dispose(){
    try{
-    if((string)key.GetValue("ProxyServer")==ProxyAddress){
+    if(saved.Count==4&&(string)key.GetValue("ProxyServer")==ProxyAddress){
+     // Restore only values still owned by this session. Do not undo a policy change.
      foreach(var entry in saved){
+      object now=key.GetValue(entry.Key);
+      if(entry.Key=="AutoConfigURL"&&now!=null)continue;
+      if(entry.Key=="ProxyOverride"&&!Object.Equals(now,"localhost;127.*;[::1]"))continue;
+      if(entry.Key=="ProxyEnable"&&!Object.Equals(now,1))continue;
       if(entry.Value==null)key.DeleteValue(entry.Key,false);else key.SetValue(entry.Key,entry.Value);
      }
      Notify();
@@ -441,10 +453,20 @@ partial class Gudini {
 }
 partial class Gudini {
  static void TestNetwork(){
+  TestNetworkDetection();
   Require(RequestAdmin(null)&&RequestAdmin(json.Deserialize<Preferences>("{}")),"default elevation");
   var regular=new Preferences();regular.Network.Admin=false;
   Require(!RequestAdmin(json.Deserialize<Preferences>(json.Serialize(regular))),"saved elevation opt-out");
   category=1;ShowOptions();win.UpdateLayout();RenderExample("network.png");
+  var previousNetwork=prefs.Network;
+  prefs.Network=new NetworkOptions();
+  try{
+   var automatic=options.Single(x=>x.Title=="Автоопределение сети");
+   automatic.Write(true);preview=ChooseNetwork(NetworkKind.Domain,true,false,false,false);
+   ApplySettings();ShowOptions();win.UpdateLayout();RenderExample("network-auto.png");
+   Require(Net.AutoNetwork&&!Net.Lan&&preview.useProxy,"automatic switch");
+   automatic.Write(false);Require(!Net.AutoNetwork,"manual switch");
+  }finally{prefs.Network=previousNetwork;preview=null;ApplySettings();ShowOptions();win.UpdateLayout();}
   var viewer=Find<ScrollViewer>("SettingsScroll");
   viewer.ScrollToVerticalOffset(375);win.UpdateLayout();RenderExample("network-more.png");
   var resolverButton=optionsPanel.Children.OfType<Border>().Select(row=>row.Child).OfType<DockPanel>()

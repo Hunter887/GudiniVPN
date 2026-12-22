@@ -3,6 +3,7 @@
   "AutoSubscriptions": false,
   "ToTray": true,
   "Network": {
+    "AutoNetwork": true,
     "Tun": true,
     "Proxy": false,
     "Admin": true,
