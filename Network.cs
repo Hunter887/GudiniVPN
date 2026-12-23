@@ -217,7 +217,7 @@ partial class Gudini {
   packet.AddRange(new byte[]{0,0,(byte)kind,0,1});
   IntPtr zero=IntPtr.Zero,client=zero,server=zero,request=zero;
   try{
-   client=WinHttpOpen("Gudini/1.8.1",1,null,null,0);
+   client=WinHttpOpen("Gudini/1.8.2",1,null,null,0);
    Check(client!=zero,"DNS");
    Check(WinHttpSetTimeouts(client,2500,3000,3000,3000),"DNS таймер");
    int retries=1,disable=1|2|4;
@@ -314,7 +314,7 @@ partial class Gudini {
   IntPtr zero=IntPtr.Zero,client=zero,server=zero,request=zero;
   string mode=tun?"TUN":"прокси";
   try{
-   client=WinHttpOpen("Gudini/1.8.1",tun?1:3,tun?null:ProxyAddress,null,0);
+   client=WinHttpOpen("Gudini/1.8.2",tun?1:3,tun?null:ProxyAddress,null,0);
    Check(client!=zero,"сеанс проверки",false);
    Check(WinHttpSetTimeouts(client,2500,3000,3000,4000),"таймер",false);
    int retries=1;

@@ -19,9 +19,9 @@ using Map=System.Collections.Generic.Dictionary<string,object>;
 
 [assembly:System.Reflection.AssemblyTitle("Gudini")]
 [assembly:System.Reflection.AssemblyProduct("Gudini")]
-[assembly:System.Reflection.AssemblyVersion("1.8.1")]
-[assembly:System.Reflection.AssemblyFileVersion("1.8.1")]
-[assembly:System.Reflection.AssemblyInformationalVersion("1.8.1")]
+[assembly:System.Reflection.AssemblyVersion("1.8.2")]
+[assembly:System.Reflection.AssemblyFileVersion("1.8.2")]
+[assembly:System.Reflection.AssemblyInformationalVersion("1.8.2")]
 partial class Gudini {
  [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h,int id,ref int value,int size);
  static void ThemeWindow(){
@@ -202,12 +202,12 @@ partial class Gudini {
     var probePath=Path.Combine(dataFolder,Guid.NewGuid().ToString("N")+".tmp");
     using(var probeFile=new FileStream(probePath,FileMode.CreateNew,FileAccess.Write,FileShare.None,1,FileOptions.DeleteOnClose)){}
    }catch(Exception){
-    MessageBox.Show("Распакуйте Gudini Portable в папку, доступную для записи. Не удалось открыть папку Data.","Gudini 1.8.1");
+    MessageBox.Show("Распакуйте Gudini Portable в папку, доступную для записи. Не удалось открыть папку Data.","Gudini 1.8.2");
     return 1;
    }
   }
 #endif
-  Log("Запуск Gudini 1.8.1 · "+Edition);
+  Log("Запуск Gudini 1.8.2 · "+Edition);
   try{
    using(var stream=typeof(Gudini).Assembly.GetManifestResourceStream("Main.xaml"))win=(Window)XamlReader.Load(stream);
    var fonts=new Uri(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"core","fonts")+Path.DirectorySeparatorChar);
@@ -229,7 +229,7 @@ partial class Gudini {
    clock.Tick+=(s,e)=>{Tick();UpdateTray();};clock.Start();
    Changed();
    if(test){
-    Require(typeof(Gudini).Assembly.GetName().Version==new Version(1,8,1,0),"version");
+    Require(typeof(Gudini).Assembly.GetName().Version==new Version(1,8,2,0),"version");
     Require(new[]{file,settingsFile,collectionFile,TrafficPath()}.All(path=>Path.GetDirectoryName(path)==dataFolder),"data paths");
     StartBehavior(new Application(),true);
     Require(!win.IsVisible&&tray.Visible,"startup in tray");
