@@ -133,7 +133,7 @@ partial class Gudini {
   if(!closing){UpdateStatus(message);OfferUpdate();}
  }
  static void OfferUpdate(){
-  if(!offerPending||closing||availableUpdate==null||updatePanel!=null||!win.IsVisible||win.WindowState==WindowState.Minimized||!win.IsEnabled||diagnosis!=null)return;
+  if(!offerPending||closing||availableUpdate==null||ruleDialog!=null||appPicker!=null||updatePanel!=null||!win.IsVisible||win.WindowState==WindowState.Minimized||!win.IsEnabled||diagnosis!=null)return;
   offerPending=false;
   Find<Button>("InstallUpdate").Content="Обновить и перезапустить";
   Find<TextBlock>("UpdateVersion").Text="Gudini  "+CurrentBuild+"   →   "+availableUpdate.version+"   ·   "+SizeText(availableUpdate.asset.size);
@@ -211,7 +211,7 @@ partial class Gudini {
   check.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
   Require(updateSetting.Description=="У вас последняя версия","manual updates");
   var next=new Version(CurrentBuild.Major,CurrentBuild.Minor,Math.Max(0,CurrentBuild.Build)+1);
-  var test=new ReleaseInfo{tag_name="v"+next,draft=false,prerelease=false,assets=new[]{"setup.exe","Gudini-1.8-Portable-x64.zip"}.Select(n=>new ReleaseFile{
+  var test=new ReleaseInfo{tag_name="v"+next,draft=false,prerelease=false,assets=new[]{"setup.exe","Gudini-1.8.1-Portable-x64.zip"}.Select(n=>new ReleaseFile{
    name=n,state="uploaded",digest="sha256:"+new string('a',64),size=48000000,browser_download_url="https://github.com/"+ReleaseRepo+"/releases/download/v"+next+"/"+n}).ToArray()};
   var data=json.Serialize(test);
   Require(Latest(data,next,true)==null&&Latest(data,new Version("99.0"),false)==null,"no downgrade");

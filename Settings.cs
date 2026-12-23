@@ -85,7 +85,6 @@ partial class Gudini {
    query.Clear();ShowOptions();if(Net.AutoNetwork)PreviewNetwork();
   }else{
    if(info.Text=="Изменения сохраняются автоматически на этом компьютере."||info.Text=="Чтобы изменить сетевой режим, отключите VPN.")info.Text=priorMessage;
-   if(info.Text.StartsWith("Крестик "))info.Text=prefs.ToTray?"Крестик сворачивает Gudini в трей.":"Крестик закрывает Gudini и отключает VPN.";
   }
  }
  static TextBlock Glyph(string glyph,double size){
@@ -201,7 +200,7 @@ partial class Gudini {
    categories.Add(b);Find<WrapPanel>("Categories").Children.Add(b);
   }
   AppearanceOptions();
-  Option(0,"\uE790","Фон подключения","Показывать звёзды и световые волны вокруг кнопки подключения.",()=>prefs.Art,v=>prefs.Art=v);
+  Option(0,"\uE790","Фон подключения","Показывать снег и световые волны вокруг кнопки подключения.",()=>prefs.Art,v=>prefs.Art=v);
   Option(0,"\uE7C1","Флаги стран","Показывать флаги в списке серверов и на карточке подключения.",()=>prefs.Flags,v=>prefs.Flags=v);
   Option(0,"\uE8FD","Компактный список","Скрыть протокол в списке, чтобы видеть больше серверов.",()=>prefs.Compact,v=>prefs.Compact=v);
   Option(0,"\uE701","Индикатор пинга","Показывать деления рядом со временем ответа в миллисекундах.",()=>prefs.Bars,v=>prefs.Bars=v);
@@ -227,6 +226,12 @@ partial class Gudini {
   Find<Button>("Settings").Click+=(s,e)=>SetScreen(true);
 
   win.PreviewKeyDown+=(s,e)=>{
+   if(ruleDialog!=null){if(e.Key==Key.Escape){e.Handled=true;ruleDialog.Back();}return;}
+   if(appPicker!=null){
+    if(e.Key==Key.Escape){e.Handled=true;appPicker.Close();}
+    else if(e.Key==Key.F&&Keyboard.Modifiers==ModifierKeys.Control){e.Handled=true;appPicker.Search.Focus();}
+    return;
+   }
    if(updatePanel!=null){if(e.Key==Key.Escape){e.Handled=true;DismissUpdate();}return;}
    if(diagnosis!=null){if(e.Key==Key.Escape){e.Handled=true;diagnosis.Dismiss();}return;}
    if(RoutingVisible&&e.Key==Key.Escape){LeaveRuleEditor();e.Handled=true;return;}

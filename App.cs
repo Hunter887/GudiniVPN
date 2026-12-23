@@ -19,9 +19,9 @@ using Map=System.Collections.Generic.Dictionary<string,object>;
 
 [assembly:System.Reflection.AssemblyTitle("Gudini")]
 [assembly:System.Reflection.AssemblyProduct("Gudini")]
-[assembly:System.Reflection.AssemblyVersion("1.8")]
-[assembly:System.Reflection.AssemblyFileVersion("1.8")]
-[assembly:System.Reflection.AssemblyInformationalVersion("1.8")]
+[assembly:System.Reflection.AssemblyVersion("1.8.1")]
+[assembly:System.Reflection.AssemblyFileVersion("1.8.1")]
+[assembly:System.Reflection.AssemblyInformationalVersion("1.8.1")]
 partial class Gudini {
  [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h,int id,ref int value,int size);
  static void ThemeWindow(){
@@ -56,6 +56,9 @@ partial class Gudini {
  static T Find<T>(string name) where T:class {return (T)win.FindName(name);}
  static void Require(bool ok,string msg){if(!ok)throw new FormatException(msg);}
  static string Parse(string value,System.Net.IPAddress ip=null,int port=MixedPort){
+  return NetworkConfig(ParseOutbound(value),ip,port);
+ }
+ static Map ParseOutbound(string value){
   Uri u;
   Require(value.Length<=16384 && value.StartsWith("vless://",StringComparison.OrdinalIgnoreCase),"Вставьте одну ссылку vless:// целиком.");
   Require(Uri.TryCreate(value,UriKind.Absolute,out u) && u.Port>0 && u.Host.Length>0 && !Regex.IsMatch(value,@"\s"),"Проверьте адрес и порт в ссылке VLESS.");
@@ -99,7 +102,7 @@ partial class Gudini {
   else if(type=="http"||type=="h2")outbound["transport"]=new {type="http",path=path,host=h.Split(',')};
   else Require(type=="tcp"||type=="raw","Этот транспорт не поддерживается. Доступны XHTTP, TCP, WS, gRPC, HTTP и HTTPUpgrade.");
   label=u.Authority+"   ·   "+type.ToUpperInvariant()+" / "+sec.ToUpperInvariant();
-  return NetworkConfig(outbound,ip,port);
+  return outbound;
  }
  static void Changed(){
   if(editing)return;
@@ -199,12 +202,12 @@ partial class Gudini {
     var probePath=Path.Combine(dataFolder,Guid.NewGuid().ToString("N")+".tmp");
     using(var probeFile=new FileStream(probePath,FileMode.CreateNew,FileAccess.Write,FileShare.None,1,FileOptions.DeleteOnClose)){}
    }catch(Exception){
-    MessageBox.Show("Распакуйте Gudini Portable в папку, доступную для записи. Не удалось открыть папку Data.","Gudini 1.8");
+    MessageBox.Show("Распакуйте Gudini Portable в папку, доступную для записи. Не удалось открыть папку Data.","Gudini 1.8.1");
     return 1;
    }
   }
 #endif
-  Log("Запуск Gudini 1.8 · "+Edition);
+  Log("Запуск Gudini 1.8.1 · "+Edition);
   try{
    using(var stream=typeof(Gudini).Assembly.GetManifestResourceStream("Main.xaml"))win=(Window)XamlReader.Load(stream);
    var fonts=new Uri(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"core","fonts")+Path.DirectorySeparatorChar);
@@ -226,7 +229,7 @@ partial class Gudini {
    clock.Tick+=(s,e)=>{Tick();UpdateTray();};clock.Start();
    Changed();
    if(test){
-    Require(typeof(Gudini).Assembly.GetName().Version==new Version(1,8,0,0),"version");
+    Require(typeof(Gudini).Assembly.GetName().Version==new Version(1,8,1,0),"version");
     Require(new[]{file,settingsFile,collectionFile,TrafficPath()}.All(path=>Path.GetDirectoryName(path)==dataFolder),"data paths");
     StartBehavior(new Application(),true);
     Require(!win.IsVisible&&tray.Visible,"startup in tray");
@@ -243,7 +246,7 @@ partial class Gudini {
     Require(Country(ref testTitle)=="DE"&&testTitle=="Berlin"&&images.Count>=240,"flag");
     Sample();win.UpdateLayout();
     Require(endpoint.Text=="","no idle subtitle");
-    TestStarFlight();
+    TestSnowfall();
     IndicateConnection(true);state.Text="Подключено";endpoint.Text="00:04:18";toggle.Content="Отключить";info.Text="Демонстрационные данные";win.UpdateLayout();
     var shot=new System.Windows.Media.Imaging.RenderTargetBitmap((int)win.ActualWidth,(int)win.ActualHeight,96,96,PixelFormats.Pbgra32);
     shot.Render(win);

@@ -48,7 +48,7 @@ partial class Gudini {
   req.Timeout=15000;req.ReadWriteTimeout=15000;req.AllowAutoRedirect=false;
   req.AutomaticDecompression=DecompressionMethods.GZip|DecompressionMethods.Deflate;
   req.KeepAlive=false;
-  req.UserAgent="Gudini/1.8 (Windows)";
+  req.UserAgent="Gudini/1.8.1 (Windows)";
   req.Accept="text/plain, application/octet-stream, */*;q=0.5";
   req.Headers["x-hwid"]=Hwid(url.IdnHost);
   req.Headers["x-device-os"]="Windows";
@@ -164,16 +164,26 @@ partial class Gudini {
   if(sec=="reality")xstream["realitySettings"]=new {serverName=sni,fingerprint=fp,password=q["pbk"],shortId=q["sid"]??"",spiderX=q["spx"]??"/"};
  }
  static string PrepareX(ref string data,IPAddress ip){
-  var l=new TcpListener(IPAddress.Loopback,0);l.Start();int port=((IPEndPoint)l.LocalEndpoint).Port;l.Stop();
-  string pass=Guid.NewGuid().ToString("N");
   var sb=json.Deserialize<Map>(data);
   var outputs=(System.Collections.IList)sb["outbounds"];
-  outputs[0]=new {type="socks",tag="vpn",server="127.0.0.1",server_port=port,version="5",username="luma",password=pass};
-  if(Net.Tun)((Map)((System.Collections.IList)sb["inbounds"])[0])["route_exclude_address"]=new[]{ServerPrefix(ip)};
+  var inbound=new List<object>();var outbound=new List<object>();var routes=new List<object>();
+  var skip=new List<string>();
+  if(remoteFallback!=0)skip.Add(ServerPrefix(ip));
+  for(int i=0;i<outputs.Count;i++){
+   var output=(Map)outputs[i];string tag=(string)output["tag"];
+   var x=tag=="vpn"?new ExtraRoute{Address=ip,Port=xport,Id=xid,Stream=xstream}:extraRoutes.Values.FirstOrDefault(e=>(string)e.Output["tag"]==tag);
+   if(x==null||x.Stream==null)continue;
+   var l=new TcpListener(IPAddress.Loopback,0);l.Start();int port=((IPEndPoint)l.LocalEndpoint).Port;l.Stop();
+   string pass=Guid.NewGuid().ToString("N");
+   outputs[i]=new {type="socks",tag=tag,server="127.0.0.1",server_port=port,version="5",username="luma",password=pass};
+   skip.Add(ServerPrefix(x.Address));
+   inbound.Add(new {tag="in-"+tag,listen="127.0.0.1",port=port,protocol="socks",settings=new {auth="password",accounts=new[]{new {user="luma",pass=pass}},udp=true,ip="127.0.0.1"}});
+   outbound.Add(new {tag=tag,protocol="vless",settings=new {vnext=new[]{new {address=x.Address.ToString(),port=x.Port,users=new[]{new {id=x.Id,encryption="none"}}}}},streamSettings=x.Stream});
+   routes.Add(new {type="field",inboundTag=new[]{"in-"+tag},outboundTag=tag});
+  }
+  if(Net.Tun)((Map)((System.Collections.IList)sb["inbounds"])[0])["route_exclude_address"]=skip.Distinct().ToArray();
   data=json.Serialize(sb);
-  return json.Serialize(new {log=new {loglevel="warning"},
-    inbounds=new[]{new {listen="127.0.0.1",port=port,protocol="socks",settings=new {auth="password",accounts=new[]{new {user="luma",pass=pass}},udp=true,ip="127.0.0.1"}}},
-    outbounds=new[]{new {protocol="vless",settings=new {vnext=new[]{new {address=ip.ToString(),port=xport,users=new[]{new {id=xid,encryption="none"}}}}},streamSettings=xstream}}});
+  return json.Serialize(new {log=new {loglevel="warning"},inbounds=inbound,outbounds=outbound,routing=new {rules=routes}});
  }
  static void StartX(ref string data,IPAddress ip){
   var xc=PrepareX(ref data,ip);

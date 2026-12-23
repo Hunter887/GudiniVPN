@@ -58,7 +58,7 @@ partial class Gudini {
  static bool switchingServer;
  static string pendingServer;
  static void Shortcut(int id){
-  if(closing||!prefs.Hotkeys||updatePanel!=null)return;
+  if(closing||!prefs.Hotkeys||ruleDialog!=null||appPicker!=null||updatePanel!=null)return;
   if(id==toggleId){if(toggle.IsEnabled&&(!busy||running))Connect();return;}
   if(links.Count<2)return;
   var order=all.OrderBy(PingOrder).Select(n=>n.Index).ToList();
@@ -246,7 +246,7 @@ partial class Gudini {
    var data=PackBackup();
    Require(!Encoding.UTF8.GetString(data).Contains("vless://"),"encrypted export");
    var copy=UnpackBackup(data);
-   Require(copy.profiles.items.Count==library.items.Count&&copy.settings.Routing.profiles[0].entries.Count==2,"backup contents");
+   Require(copy.profiles.items.Count==library.items.Count&&copy.settings.Routing.Selected().entries.Count==2,"backup contents");
    prefs.Quiet=!copy.settings.Quiet;
    InstallBackup(copy);
    Require(prefs.Quiet==copy.settings.Quiet&&selected==original,"restore backup");

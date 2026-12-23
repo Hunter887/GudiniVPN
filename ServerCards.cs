@@ -119,7 +119,7 @@ partial class Gudini {
  static void RenderGroups(List<Node> list){
   rows.Visibility=prefs.Cards?Visibility.Collapsed:Visibility.Visible;
   cardView.Visibility=prefs.Cards?Visibility.Visible:Visibility.Collapsed;
-  Find<ColumnDefinition>("HeroWidth").Width=new GridLength(prefs.Cards?338:390);
+  FitDashboard();
   Find<TextBlock>("LayoutIcon").Text=prefs.Cards?"\uE8FD":"\uECA5";
   layoutMode.ToolTip=prefs.Cards?"Показать списком":"Показать карточки по странам";
   AutomationProperties.SetName(layoutMode,layoutMode.ToolTip.ToString());
@@ -157,6 +157,7 @@ partial class Gudini {
   Require(DeserializeProfiles(storeJson.Serialize(library)).items[0].favorites.Count==2,"favorite storage");
   Details();last.Text="Пример списка   ·   Тестовые значения пинга";win.UpdateLayout();
   RenderExample("server-cards.png");
+  TestDashboardSizes();
   var fold=(Button)groups.Children[0];
   fold.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
   Require(grid.Visibility==Visibility.Collapsed,"collapse");

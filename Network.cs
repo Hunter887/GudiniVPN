@@ -137,6 +137,15 @@ partial class Gudini {
   bool domains=Net.Tun&&ActiveRoute.custom;
   if(Net.Ru||Net.Ai||domains)rules.Add(new {action="sniff",sniffer=new[]{"http","tls","quic"},timeout="350ms"});
   AddAccessRules(rules,outputs);
+  var sets=new List<object>();
+  if(domains){
+   foreach(var r in ActiveRoute.entries.Where(Geo))
+    sets.Add(new {type="local",format="binary",tag=GeoTag(r),path=GeoPath(r)});
+   foreach(var extra in extraRoutes.Values){
+    if(extra.Stream==null&&physicalAdapter!=null)extra.Output["bind_interface"]=physicalAdapter;
+    outputs.Add(extra.Output);
+   }
+  }
   var dnsRules=new List<object>();
   var servers=new List<object>();
   int provider=remoteFallback==0?ResolverOrder()[0]:remoteFallback;
@@ -151,7 +160,7 @@ partial class Gudini {
   if(ip!=null)outbound["server"]=ip.ToString();
   if(Net.Tun&&remoteFallback==0&&physicalAdapter!=null)outbound["bind_interface"]=physicalAdapter;
   return json.Serialize(new {log=new {level="info"},dns=new {servers=servers,rules=dnsRules,reverse_mapping=domains,final="remote",strategy=remoteFallback!=0?"ipv4_only":"prefer_ipv4"},inbounds=input,outbounds=outputs,
-   route=new {auto_detect_interface=true,default_domain_resolver="bootstrap",final="vpn",rules=rules}});
+   route=new {rule_set=sets,auto_detect_interface=true,default_domain_resolver="bootstrap",final="vpn",rules=rules}});
  }
 }
 partial class Gudini {
@@ -208,7 +217,7 @@ partial class Gudini {
   packet.AddRange(new byte[]{0,0,(byte)kind,0,1});
   IntPtr zero=IntPtr.Zero,client=zero,server=zero,request=zero;
   try{
-   client=WinHttpOpen("Gudini/1.8",1,null,null,0);
+   client=WinHttpOpen("Gudini/1.8.1",1,null,null,0);
    Check(client!=zero,"DNS");
    Check(WinHttpSetTimeouts(client,2500,3000,3000,3000),"DNS таймер");
    int retries=1,disable=1|2|4;
@@ -305,7 +314,7 @@ partial class Gudini {
   IntPtr zero=IntPtr.Zero,client=zero,server=zero,request=zero;
   string mode=tun?"TUN":"прокси";
   try{
-   client=WinHttpOpen("Gudini/1.8",tun?1:3,tun?null:ProxyAddress,null,0);
+   client=WinHttpOpen("Gudini/1.8.1",tun?1:3,tun?null:ProxyAddress,null,0);
    Check(client!=zero,"сеанс проверки",false);
    Check(WinHttpSetTimeouts(client,2500,3000,3000,4000),"таймер",false);
    int retries=1;

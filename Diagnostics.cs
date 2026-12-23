@@ -156,7 +156,7 @@ partial class Gudini {
    foreach(var status in Enum.GetNames(typeof(WebExceptionStatus)))if(line.EndsWith(" "+status))events.Add(status);
   }
   events.Reverse();
-  return "Gudini 1.8 · "+Edition+Environment.NewLine+"Текущие настройки · "+NetworkLabel()+" · DNS "+resolverNames[Net.Resolver]+
+  return "Gudini 1.8.1 · "+Edition+Environment.NewLine+"Текущие настройки · "+NetworkLabel()+" · DNS "+resolverNames[Net.Resolver]+
    " · RU "+Net.Ru+" · AI "+Net.Ai+" · Kill Switch "+Net.Kill+" · правил "+(ActiveRoute.custom?ActiveRoute.entries.Count:0)+Environment.NewLine+
    (found?String.Join(Environment.NewLine,events):"Нет полной попытки подключения в последних записях.");
  }

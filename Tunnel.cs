@@ -25,7 +25,7 @@ partial class Gudini {
   return proc==null||proc.HasExited||(xp!=null&&xp.HasExited);
  }
  static void RunCores(string active,Task stop,IPAddress ip){
-  if(xstream!=null){
+  if(xstream!=null||Net.Tun&&extraRoutes.Values.Any(x=>x.Stream!=null)){
    if(stop.IsCompleted)return;
    StartX(ref active,ip);
   }
@@ -83,9 +83,10 @@ partial class Gudini {
     if(ruleSize<2||ruleSize>1048576)return 4;
     var ruleBytes=reader.ReadBytes(ruleSize);
     if(ruleBytes.Length!=ruleSize)return 4;
-    var profile=json.Deserialize<RouteProfile>(Encoding.UTF8.GetString(ruleBytes));
+    var payload=json.Deserialize<RulePayload>(Encoding.UTF8.GetString(ruleBytes));
+    var profile=payload.profile;
     ValidateRoute(profile);
-    prefs.Routing.profiles[0]=profile;
+    prefs.Routing=new RouteBook{defaults=profile};
     var meter=new Meter(reader.ReadInt32(),reader.ReadString());
     Net.Normalize();
     if(automatic){
@@ -97,6 +98,9 @@ partial class Gudini {
     Array.Clear(bytes,0,bytes.Length);
     var stop=pipe.ReadAsync(new byte[1],0,1);
     var uri=new Uri(key);
+    if(!demo&&Net.Tun&&profile.custom){
+     try{PrepareRoutes(payload,key);}catch(Exception e){Failure("Загрузка правил",e);pipe.WriteByte(18);return 5;}
+    }
     IPAddress[] candidates;
     try{candidates=demo?new[]{IPAddress.Loopback}:ServerIps(uri.DnsSafeHost);}
     catch(Exception e){Failure("DNS сервера VPN",e);pipe.WriteByte(7);return 5;}
@@ -250,7 +254,7 @@ partial class Gudini {
    demo=test;auto=Net.AutoNetwork&&!demo;custom=ActiveRoute.custom;
    flags=(byte)((Net.Tun?1:0)|(Net.Proxy?2:0)|(Net.Ai?4:0)|(Net.Ru?8:0)|(Net.Retry?16:0)|(Net.Kill?32:0)|(Net.Lan?64:0));
    resolver=(byte)Net.Resolver;
-   ruleData=Encoding.UTF8.GetBytes(json.Serialize(ActiveRoute));
+   ruleData=Encoding.UTF8.GetBytes(json.Serialize(RoutePayload(test)));
    pipe=new NamedPipeServerStream("Gudini-"+token,PipeDirection.InOut,1,PipeTransmissionMode.Byte,PipeOptions.Asynchronous);
   }
   public void Begin(string key,bool hwid){
@@ -428,6 +432,13 @@ partial class Gudini {
   if(config==null||busy)return;
   try{
    string key=links.Count==0?secret.Password.Trim():links[selected];
+   if(Net.Tun&&ActiveRoute.custom&&!testing){
+    var missing=ActiveRoute.entries.FirstOrDefault(r=>Bound(r)&&!all.Any(n=>n.FavoriteId==r.server));
+    if(missing!=null){info.Text="Сервер правила недоступен в текущей подписке. Проверьте раздел «Правила».";return;}
+    if(Net.Kill&&ActiveRoute.entries.Any(r=>Bound(r)&&r.server!=FavoriteKey(new Uri(key)))){
+     info.Text="Kill Switch разрешает только основной сервер. Измените сервер в правилах.";return;
+    }
+   }
    session=new Session(testing);preview=null;
    ResetMeasurements();
    running=true;checkingLink=false;start=DateTime.UtcNow;
@@ -503,6 +514,7 @@ partial class Gudini {
      start=DateTime.UtcNow;
     }else if(age.TotalSeconds>50)Disconnect("Проверка VPN заняла слишком много времени. Попробуйте другой сервер.");
     break;
+   case 18:Disconnect("Не удалось загрузить геоданные или подключить сервер правила. Проверьте «Правила».");break;
    case 17:Disconnect("Настройки прокси Windows изменились. Подключитесь заново для проверки сети.");break;
    case 13:Disconnect("Через этот сервер сайты не ответили. TUN не запущен. Выберите другой сервер. Код 13.");break;
    case 15:Disconnect("До включения TUN сервер отвечал. Попробуйте системный прокси в «Сети». Код 15.");break;

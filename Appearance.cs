@@ -54,6 +54,7 @@ partial class Gudini {
   foreach(string key in keys)win.Resources[key]=ColorOf("#"+key.Substring(4));
   win.Resources["Accent"]=AccentFill();
   win.Foreground=ColorOf("#F6F4FF");
+  Find<System.Windows.Shapes.Path>("BrandSpark").Fill=new SolidColorBrush(Raw(prefs.Light?"#7344D9":"#F6EEFF"));
   Find<Button>("Settings").Background=ColorOf(Find<Grid>("Preferences").Visibility==Visibility.Visible?"#45356A":"#252137");
   Find<Viewbox>("Art").Visibility=prefs.Art?Visibility.Visible:Visibility.Collapsed;
   var hero=Find<Border>("Hero");
@@ -63,7 +64,7 @@ partial class Gudini {
   hero.Background=prefs.Accent=="lavender"?defaultHero:new LinearGradientBrush(Blend(dark,accent,.28),dark,90);
   var glow=Find<Border>("Halo");
   if(defaultHalo==null)defaultHalo=glow.Background;
-  glow.Background=prefs.Accent=="lavender"?defaultHalo:new RadialGradientBrush{Center=new Point(.5,.44),GradientOrigin=new Point(.5,.44),RadiusX=.54,RadiusY=.56,
+  glow.Background=prefs.Accent=="lavender"?defaultHalo:new RadialGradientBrush{Center=new Point(.5,.44),GradientOrigin=new Point(.5,.44),RadiusX=.54,RadiusY=.44,
    GradientStops=new GradientStopCollection{new GradientStop(accent,0),new GradientStop(Blend(dark,accent,.45),.44),new GradientStop(Color.FromArgb(0,accent.R,accent.G,accent.B),1)}};
   foreach(var wave in Find<Canvas>("Waves").Children.OfType<System.Windows.Shapes.Path>())if(wave.Stroke!=null)wave.Stroke=new SolidColorBrush(Blend(accent,Colors.White,.08));
   var orb=Find<Ellipse>("Orb");
@@ -72,7 +73,9 @@ partial class Gudini {
   orb.Stroke=new SolidColorBrush(Blend(accent,Colors.White,.55));
   orb.Effect=new System.Windows.Media.Effects.DropShadowEffect{BlurRadius=30,Color=accent,Opacity=.65,ShadowDepth=0};
   IndicateConnection(running&&state.Text=="Подключено");
-  UpdatePhotos();ApplyFrame();AnimateSky();
+  UpdatePhotos();
+  Find<Border>("WinterValley").Background=WinterLandscape(accent);
+  FitScene();ApplyFrame();AnimateSky();
   if(Find<Grid>("Manage").Visibility==Visibility.Visible)Cards();
  }
  static Brush defaultHero,defaultHalo,baseOrb;
@@ -104,7 +107,7 @@ partial class Gudini {
  }
  static bool movingWindow;
  static AnimationClock glowClock;
- static readonly Dictionary<TranslateTransform,AnimationClock> starClocks=new Dictionary<TranslateTransform,AnimationClock>();
+ static readonly List<AnimationClock> snowClocks=new List<AnimationClock>();
  static AnimationClock MotionClock(AnimationTimeline animation){
   if(animation==null)return null;
   var clock=animation.CreateClock();
@@ -118,7 +121,7 @@ partial class Gudini {
   if(movingWindow==moving)return IntPtr.Zero;
   movingWindow=moving;
   // Suspend only decorative clocks. Windows keeps control of the move/resize loop.
-  foreach(var clock in starClocks.Values.Concat(new[]{glowClock})){
+  foreach(var clock in snowClocks.Concat(new[]{glowClock})){
    if(clock==null)continue;
    if(moving)clock.Controller.Pause();else clock.Controller.Resume();
   }
@@ -170,7 +173,131 @@ partial class Gudini {
   var brush=new DrawingBrush(tile){Viewbox=bounds,Viewport=bounds,ViewboxUnits=BrushMappingMode.Absolute,ViewportUnits=BrushMappingMode.Absolute,TileMode=TileMode.Tile};
   brush.Freeze();return brush;
  }
+ static void FitDashboard(){
+  var dashboard=Find<Grid>("Dashboard");
+  double baseWidth=prefs.Cards?338:390;
+  var extra=Math.Min(Math.Max(0,dashboard.ActualWidth-1000)*.26,Math.Max(0,dashboard.ActualHeight-560)*.54);
+  Find<ColumnDefinition>("HeroWidth").Width=new GridLength(Math.Round(Math.Min(552,baseWidth+extra)));
+ }
+ static void FitScene(){
+  var area=Find<Grid>("HeroScene");
+  double w=area.ActualWidth,h=area.ActualHeight;
+  if(w<1||h<1)return;
+  var stage=Find<Grid>("HeroStage");
+  var valley=Find<Border>("WinterValley");
+  bool winter=Find<Viewbox>("Art").Visibility==Visibility.Visible;
+  double space=Math.Max(0,h-Math.Min(w*.99,545));
+  double landscape=winter?Math.Min(w*.75,Math.Min(h*.42,Math.Max(0,space*.8-35))):0;
+  double size=Math.Min(h-landscape,Math.Min(630,w*1.16));
+  double top=Math.Max(0,h-size-landscape);
+  stage.Height=Math.Round(size);
+  stage.Margin=new Thickness(0,Math.Round(top*(winter?.68:.5)),0,0);
+  // Fade snow before the status label, accounting for the uniform crop.
+  var field=Find<Canvas>("SnowField");
+  double scale=Math.Max(w/400,stage.Height/358);
+  double end=Math.Min(1,(179+(stage.Height/2-76)/scale)/320);
+  double start=Math.Max(0,(179-stage.Height/2/scale)/320);
+  var mask=new LinearGradientBrush{MappingMode=BrushMappingMode.Absolute,StartPoint=new Point(0,0),EndPoint=new Point(0,320)};
+  mask.GradientStops.Add(new GradientStop(Colors.Transparent,start));
+  mask.GradientStops.Add(new GradientStop(Colors.White,start+.09));
+  mask.GradientStops.Add(new GradientStop(Colors.White,end-.14));
+  mask.GradientStops.Add(new GradientStop(Colors.Transparent,end));
+  mask.Freeze();field.OpacityMask=mask;
+  area.Clip=new RectangleGeometry(new Rect(0,0,w,h+26),25,25);
+  var frame=Find<Viewbox>("PowerFrame");
+  frame.MaxHeight=frame.MaxWidth=Math.Round(Math.Min(404,w*.79));
+  valley.Visibility=landscape>22?Visibility.Visible:Visibility.Collapsed;
+  valley.Height=Math.Round(Math.Min(w*.87,h-stage.Height-stage.Margin.Top+Math.Min(w*.22,115)));
+  valley.Opacity=Math.Min(1,Math.Max(0,(landscape-22)/80));
+ }
+ // A single frozen vector drawing. Only the snow above it is animated.
+ static Brush WinterLandscape(Color accent){
+  var art=new DrawingGroup();
+  var random=new Random(1224);
+  Color night=Raw("#151322");
+  Func<double,Color> shade=t=>t<=1?Blend(night,accent,t):Blend(accent,Colors.White,t-1);
+  Func<double,Brush> ink=t=>new SolidColorBrush(shade(t));
+  using(var dc=art.Open()){
+   var sky=new RadialGradientBrush{Center=new Point(.49,.6),GradientOrigin=new Point(.49,.6),RadiusX=.65,RadiusY=.52};
+   sky.GradientStops.Add(new GradientStop(shade(1.38),0));
+   sky.GradientStops.Add(new GradientStop(shade(.65),.37));
+   sky.GradientStops.Add(new GradientStop(Color.FromArgb(0,night.R,night.G,night.B),1));
+   dc.DrawRectangle(sky,null,new Rect(0,0,500,310));
+   for(int i=0;i<115;i++){
+    double x=random.Next(500),y=random.Next(35,187),r=random.NextDouble()*1.1;
+    dc.DrawEllipse(ink(.55+random.NextDouble()),null,new Point(x,y),r,r);
+   }
+   Action<double,string> shape=(tone,path)=>dc.DrawGeometry(ink(tone),null,Geometry.Parse(path));
+   shape(.55,"M0 148 L40 122 90 156 125 142 154 159 175 153 212 174 244 154 258 161 289 140 332 163 405 112 500 165 V310 H0Z");
+   shape(1.24,"M224 166 L244 154 258 161 289 140 325 159 294 148 291 154 280 150 259 166 245 159 Z");
+   shape(.34,"M0 118 L32 135 72 92 87 108 95 106 122 132 134 130 170 165 205 175 217 169 274 204 352 139 371 143 390 120 402 124 444 79 458 98 464 96 500 132 V310 H0Z");
+   shape(.77,"M32 135 L72 92 56 135 25 174 0 157 0 118Z M70 154 L95 106 82 145 87 146 51 185Z M296 187 L352 139 334 178 316 179 289 210Z M351 162 L390 120 375 160 343 192Z M388 140 L444 79 425 131 413 136 391 173 347 203Z");
+   shape(1.47,"M29 139 L72 92 87 108 95 106 122 132 98 117 94 124 91 113 81 118 72 104 70 123 64 115 56 128 53 123Z M389 139 L444 79 458 98 464 96 500 132 469 111 467 119 458 104 455 110 445 92 433 119 431 108 420 125 416 121Z M317 170 L352 139 371 143 390 120 401 124 391 127 382 143 381 137 373 151 352 144 343 157 344 151Z");
+   shape(.18,"M0 137 Q72 163 121 198 L171 190 259 224 356 174 388 184 500 136 V310 H0Z");
+   shape(.4,"M103 198 L201 208 253 197 306 191 367 198 317 217 235 214 213 222Z");
+   shape(.93,"M170 207 L254 204 315 199 284 205 249 207 265 211Z");
+   for(int layer=0;layer<3;layer++){
+    Brush trees=ink(new[]{.19,.1,.015}[layer]);
+    for(double x=-3;x<=510;x+=1+random.NextDouble()*(layer+1)*2){
+     double edge=Math.Abs(x-250)/250;
+     double y=223+layer*31-edge*edge*63+8*Math.Sin(x*.034+layer*2);
+     double ht=(.42+random.NextDouble()*.65)*(10+layer*layer*16)*(edge+.28);
+     dc.DrawRectangle(trees,null,new Rect(x-3,y-1,15,316-y));
+     for(int b=0;b<5;b++){
+      double a=y-ht+b*ht*.16,dx=ht*(.08+b*.033);
+      var g=new StreamGeometry();
+      using(var c=g.Open()){
+       c.BeginFigure(new Point(x,a),true,true);
+       c.LineTo(new Point(x+dx,a+ht*.31),false,false);
+       c.LineTo(new Point(x,a+ht*.24),false,false);
+       c.LineTo(new Point(x-dx,a+ht*.31),false,false);
+      }
+      g.Freeze();dc.DrawGeometry(trees,null,g);
+     }
+    }
+    if(layer==1)for(int i=0;i<43;i++){
+     double x=150+random.NextDouble()*172,y=228+random.NextDouble()*12;
+     dc.DrawEllipse(new SolidColorBrush(Raw("#FFE1B1")),null,new Point(x,y),1,.8);
+    }
+   }
+   var fade=new LinearGradientBrush(Color.FromArgb(0,night.R,night.G,night.B),night,90);
+   dc.DrawRectangle(fade,null,new Rect(0,245,500,70));
+  }
+  var brush=new DrawingBrush(art){ViewboxUnits=BrushMappingMode.Absolute,Viewbox=new Rect(0,0,500,310),Stretch=Stretch.Fill};
+  brush.Freeze();return brush;
+ }
+ static void TestDashboardSizes(){
+  var root=Find<Grid>("Root");
+  var original=root.RenderSize;
+  try{
+   foreach(var size in new[]{new Size(930,640),new Size(1920,1080),new Size(2560,1440)}){
+    root.Width=size.Width;root.Height=size.Height;root.UpdateLayout();
+    root.Arrange(new Rect(size));
+    Require(root.ActualWidth==size.Width&&root.ActualHeight==size.Height,"preview dimensions");
+    var stage=Find<Grid>("HeroStage");
+    var art=Find<Canvas>("Sky");
+    var transform=art.TransformToAncestor(stage);
+    var a=transform.Transform(new Point(0,0));
+    Require(Math.Abs((transform.Transform(new Point(10,0))-a).Length-(transform.Transform(new Point(0,10))-a).Length)<.03,"uniform winter scene");
+    var frame=new RenderTargetBitmap((int)size.Width,(int)size.Height,96,96,PixelFormats.Pbgra32);
+    frame.Render(root);
+    var image=new PngBitmapEncoder();image.Frames.Add(BitmapFrame.Create(frame));
+    using(var file=File.Create("dashboard-"+size.Width+".png"))image.Save(file);
+    if(size.Width==2560){
+     var hero=Find<Border>("Hero");
+     var panel=new RenderTargetBitmap((int)hero.ActualWidth,(int)hero.ActualHeight,96,96,PixelFormats.Pbgra32);
+     var visual=new DrawingVisual();
+     using(var dc=visual.RenderOpen())dc.DrawRectangle(new VisualBrush(hero),null,new Rect(hero.RenderSize));
+     panel.Render(visual);
+     var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(panel));
+     using(var file=File.Create("winter-panel.png"))png.Save(file);
+    }
+   }
+  }finally{root.Width=root.Height=Double.NaN;root.Measure(original);root.Arrange(new Rect(original));root.UpdateLayout();}
+ }
  static void SetupFrame(){
+  Find<Grid>("Dashboard").SizeChanged+=(s,e)=>FitDashboard();
+  Find<Grid>("HeroScene").SizeChanged+=(s,e)=>FitScene();
   Find<Border>("WinterLights").Background=WinterTrim(true);
   Find<Border>("SnowBank").Background=WinterTrim(false);
   win.SourceInitialized+=(s,e)=>HwndSource.FromHwnd(new WindowInteropHelper(win).Handle).AddHook(FrameMessage);
@@ -212,79 +339,95 @@ partial class Gudini {
    aurora.ApplyAnimationClock(RadialGradientBrush.CenterProperty,glowClock);
    aurora.ApplyAnimationClock(RadialGradientBrush.GradientOriginProperty,glowClock);
   }
-  var field=Find<Canvas>("StarField");
+  var field=Find<Canvas>("SnowField");
   if(field.Children.Count==0){
    var random=new Random(731);
-   AddStars(field,random,66,.65,0,35);
-   AddStars(field,random,22,1.1,10,16);
-   AddStars(field,random,7,2,34,8);
+   AddSnow(field,random,75,.85,24);
+   AddSnow(field,random,36,1.5,15);
+   AddSnow(field,random,20,2.2,10);
   }
-  bool fly=active&&!RoutingVisible&&Find<Viewbox>("Art").Visibility==Visibility.Visible&&Find<Grid>("Preferences").Visibility!=Visibility.Visible;
+  bool falling=active&&!RoutingVisible&&Find<Viewbox>("Art").Visibility==Visibility.Visible&&Find<Grid>("Preferences").Visibility!=Visibility.Visible;
+  if(falling==(snowClocks.Count!=0))return;
+  snowClocks.Clear();
   foreach(Rectangle layer in field.Children){
    var move=(TranslateTransform)layer.RenderTransform;
-   if(move.HasAnimatedProperties==fly)continue;
-   DoubleAnimation flight=null;
-   if(fly){
-    flight=new DoubleAnimation(-400,0,TimeSpan.FromSeconds((int)layer.Tag)){RepeatBehavior=RepeatBehavior.Forever};
-    Timeline.SetDesiredFrameRate(flight,30);
+   AnimationClock vertical=null,horizontal=null;
+   if(falling){
+    int seconds=(int)layer.Tag;
+    double wind=seconds==24?6:seconds==15?-9:12;
+    var fall=new DoubleAnimation(-320,0,TimeSpan.FromSeconds(seconds)){RepeatBehavior=RepeatBehavior.Forever};
+    var drift=new DoubleAnimation(-wind,wind,TimeSpan.FromSeconds(2+seconds*.09)){
+     AutoReverse=true,RepeatBehavior=RepeatBehavior.Forever,EasingFunction=new SineEase{EasingMode=EasingMode.EaseInOut}};
+    Timeline.SetDesiredFrameRate(fall,30);Timeline.SetDesiredFrameRate(drift,30);
+    vertical=MotionClock(fall);horizontal=MotionClock(drift);
+    snowClocks.Add(vertical);snowClocks.Add(horizontal);
    }
-   var clock=MotionClock(flight);
-   if(clock==null)starClocks.Remove(move);else starClocks[move]=clock;
-   move.ApplyAnimationClock(TranslateTransform.XProperty,clock);
+   move.ApplyAnimationClock(TranslateTransform.YProperty,vertical);
+   move.ApplyAnimationClock(TranslateTransform.XProperty,horizontal);
   }
  }
- static void AddStars(Canvas field,Random random,int count,double scale,int trail,int seconds){
-  // Two identical tiles make the wrap seamless without a per-frame UI timer.
+ static void AddSnow(Canvas field,Random random,int count,double scale,int seconds){
+  // Two identical vertical tiles scroll behind the button. Padding covers sideways drift.
   var drawing=new DrawingGroup();
   using(var dc=drawing.Open()){
-   var tail=new LinearGradientBrush(Color.FromArgb(0,200,170,255),Color.FromArgb(185,235,222,255),0.0);
-   var sparkle=Geometry.Parse("M0,-4 Q0,0 3,0 Q0,0 0,4 Q0,0 -3,0 Q0,0 0,-4 Z");
+   var ice=new Pen(Brushes.White,1.05){StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round};
+   var branch=Geometry.Parse("M0 0 L0 -6.8 M-2 -5.6 L0 -3.6 L2 -5.6");
+   var halo=new RadialGradientBrush(Color.FromArgb(125,215,229,255),Color.FromArgb(0,215,229,255));
    for(int i=0;i<count;i++){
-    double x=trail+8+random.NextDouble()*(384-trail);
-    double y=12+(i+random.NextDouble())*300/count;
-    double radius=scale*(.72+.48*random.NextDouble());
-    dc.PushOpacity((trail==0?.24:.55)+.42*random.NextDouble());
-    if(trail>0)dc.DrawRectangle(tail,null,new Rect(x-trail,y-.5,trail,1));
-    if(scale>=2){
-     dc.PushTransform(new MatrixTransform(radius,0,0,radius,x,y));
-     dc.DrawGeometry(Brushes.Lavender,null,sparkle);
-     dc.Pop();
+    double x=10+random.NextDouble()*420;
+    double y=10+(i+random.NextDouble())*300/count;
+    double r=scale*(.72+.46*random.NextDouble());
+    var p=new Point(x,y);
+    dc.PushOpacity((seconds==24?.28:.55)+.4*random.NextDouble());
+    if(seconds==10&&i%2==0){
+     dc.DrawEllipse(halo,null,p,9,9);
+     dc.PushTransform(new TranslateTransform(x,y));
+     dc.PushTransform(new ScaleTransform(r/2.3,r/2.3));
+     double angle=random.NextDouble()*60;
+     for(int arm=0;arm<6;arm++){
+      dc.PushTransform(new RotateTransform(angle+arm*60));
+      dc.DrawGeometry(null,ice,branch);dc.Pop();
+     }
+     dc.Pop();dc.Pop();
+    }else{
+     if(seconds!=24)dc.DrawEllipse(halo,null,p,r*2.6,r*2.6);
+     dc.DrawEllipse(Brushes.White,null,p,r,r);
     }
-    dc.DrawEllipse(Brushes.White,null,new Point(x,y),radius,radius);
     dc.Pop();
    }
   }
-  var tile=new Rect(0,0,400,358);
-  var stars=new DrawingBrush(drawing){ViewboxUnits=BrushMappingMode.Absolute,Viewbox=tile,
+  var tile=new Rect(0,0,440,320);
+  var snow=new DrawingBrush(drawing){ViewboxUnits=BrushMappingMode.Absolute,Viewbox=tile,
    ViewportUnits=BrushMappingMode.Absolute,Viewport=tile,TileMode=TileMode.Tile};
-  stars.Freeze();
-  // Cache each static tile pair once. Only its position changes during flight.
-  field.Children.Add(new Rectangle{Width=800,Height=358,Fill=stars,CacheMode=new BitmapCache(1.5),Tag=seconds,RenderTransform=new TranslateTransform()});
+  snow.Freeze();
+  var layer=new Rectangle{Width=440,Height=640,Fill=snow,CacheMode=new BitmapCache(1.5),Tag=seconds,RenderTransform=new TranslateTransform()};
+  Canvas.SetLeft(layer,-20);field.Children.Add(layer);
  }
- static void TestStarFlight(){
-  var layer=(Rectangle)Find<Canvas>("StarField").Children[2];
-  Require(Find<Canvas>("StarField").Children.Cast<Rectangle>().All(r=>r.CacheMode is BitmapCache),"cached star layers");
-  var move=(TranslateTransform)layer.RenderTransform;
-  double x=move.X;
-  WaitUi(()=>Math.Abs(move.X-x)>8);
-  Require(move.Y==0,"horizontal flight");
-  RenderExample("stars.png");
+ static void TestSnowfall(){
+  var layers=Find<Canvas>("SnowField").Children.Cast<Rectangle>().ToArray();
+  Require(layers.Length==3&&layers.All(r=>r.CacheMode is BitmapCache),"cached snow layers");
+  var move=(TranslateTransform)layers[2].RenderTransform;
+  WaitUi(()=>move.Y< -10);
+  double y=move.Y;
+  WaitUi(()=>move.Y-y>8);
+  Require(Math.Abs(move.X)<=12&&layers.All(r=>((TranslateTransform)r.RenderTransform).Y<0),"snow falls with bounded drift");
+  RenderExample("snow.png");
   bool handled=false;
   var hwnd=new WindowInteropHelper(win).Handle;
   FrameMessage(hwnd,0x231,IntPtr.Zero,IntPtr.Zero,ref handled);
-  WaitUi(()=>glowClock.IsPaused&&starClocks.Count==3&&starClocks.Values.All(c=>c.IsPaused));
-  x=move.X;
+  WaitUi(()=>glowClock.IsPaused&&snowClocks.Count==6&&snowClocks.All(c=>c.IsPaused));
+  y=move.Y;double x=move.X;
   var center=aurora.Center;
   var elapsed=System.Diagnostics.Stopwatch.StartNew();
   WaitUi(()=>elapsed.ElapsedMilliseconds>180);
-  Require(!handled&&move.X==x&&center==aurora.Center,"stable window during move");
+  Require(!handled&&move.Y==y&&move.X==x&&center==aurora.Center,"stable window during move");
   FrameMessage(hwnd,0x232,IntPtr.Zero,IntPtr.Zero,ref handled);
-  WaitUi(()=>!glowClock.IsPaused&&Math.Abs(move.X-x)>2);
-  Require(starClocks.Values.All(c=>!c.IsPaused),"animation resumed after move");
+  WaitUi(()=>!glowClock.IsPaused&&move.Y-y>2);
+  Require(snowClocks.All(c=>!c.IsPaused),"animation resumed after move");
   prefs.Animate=false;AnimateSky();
-  Require(!move.HasAnimatedProperties,"stars stopped");
+  Require(!move.HasAnimatedProperties&&snowClocks.Count==0,"snow stopped");
   prefs.Animate=true;AnimateSky();
-  Require(move.HasAnimatedProperties,"stars resumed");
+  Require(move.HasAnimatedProperties&&snowClocks.Count==6,"snow resumed");
  }
  static readonly Dictionary<string,BitmapSource> pictures=new Dictionary<string,BitmapSource>();
  static BitmapSource Picture(string path,bool avatar){

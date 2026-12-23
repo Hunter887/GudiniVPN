@@ -165,7 +165,7 @@ partial class Gudini {
   Find<Button>("Subscriptions").Visibility=open?Visibility.Collapsed:Visibility.Visible;
   ResetDraft();
   if(open){Cards();info.Text=running?"Отключите VPN перед изменением подписок.":"";}
-  else info.Text=running?state.Text:config==null?"Добавьте профиль в разделе «Подписки».":prefs.ToTray?"Крестик сворачивает Gudini в трей.":"Крестик закрывает Gudini и отключает VPN.";
+  else info.Text=running?state.Text:config==null?"Добавьте профиль в разделе «Подписки».":"";
  }
  static void Edit(int i){
   editIndex=i;var p=library.items[i];
