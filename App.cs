@@ -19,9 +19,9 @@ using Map=System.Collections.Generic.Dictionary<string,object>;
 
 [assembly:System.Reflection.AssemblyTitle("Gudini")]
 [assembly:System.Reflection.AssemblyProduct("Gudini")]
-[assembly:System.Reflection.AssemblyVersion("1.8.2")]
-[assembly:System.Reflection.AssemblyFileVersion("1.8.2")]
-[assembly:System.Reflection.AssemblyInformationalVersion("1.8.2")]
+[assembly:System.Reflection.AssemblyVersion("1.8.3")]
+[assembly:System.Reflection.AssemblyFileVersion("1.8.3")]
+[assembly:System.Reflection.AssemblyInformationalVersion("1.8.3")]
 partial class Gudini {
  [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h,int id,ref int value,int size);
  static void ThemeWindow(){
@@ -52,13 +52,17 @@ partial class Gudini {
  static IntPtr job;
  static string config;
  static bool running,loading;
- static string label;
+ [ThreadStatic] static string label;
  static T Find<T>(string name) where T:class {return (T)win.FindName(name);}
  static void Require(bool ok,string msg){if(!ok)throw new FormatException(msg);}
  static string Parse(string value,System.Net.IPAddress ip=null,int port=MixedPort){
   return NetworkConfig(ParseOutbound(value),ip,port);
  }
  static Map ParseOutbound(string value){
+  xstream=null;
+  if(!value.StartsWith("vless://",StringComparison.OrdinalIgnoreCase)){
+   var uri=new Uri(CanonicalLink(value));return OtherOutbound(uri);
+  }
   Uri u;
   Require(value.Length<=16384 && value.StartsWith("vless://",StringComparison.OrdinalIgnoreCase),"Вставьте одну ссылку vless:// целиком.");
   Require(Uri.TryCreate(value,UriKind.Absolute,out u) && u.Port>0 && u.Host.Length>0 && !Regex.IsMatch(value,@"\s"),"Проверьте адрес и порт в ссылке VLESS.");
@@ -109,7 +113,7 @@ partial class Gudini {
   xstream=null;config=null; toggle.IsEnabled=false; server.ToolTip=null;server.Text="Не выбран";endpoint.Text="Нет профиля";
   string key=secret.Password.Trim();
   try{
-   bool subscription=key.StartsWith("https://",StringComparison.OrdinalIgnoreCase);
+   bool subscription=key.StartsWith("https://",StringComparison.OrdinalIgnoreCase)||key.StartsWith("local://");
 
    if(key!=savedUrl&&savedUrl!=""){links.Clear();selected=-1;savedUrl="";ReplaceRows(null);}
    if(direct!=null&&direct!=key)ReplaceRows(null);
@@ -117,16 +121,16 @@ partial class Gudini {
     if(selected<0){info.Text="Нажмите «Загрузить». Сервер подписки получит HWID для своего домена.";return;}
     key=links[selected];
    }
-   if(key==""){info.Text="Вставьте VLESS или HTTPS-подписку, чтобы начать.";return;}
+   if(key==""){info.Text="Вставьте ключ или HTTPS-подписку, чтобы начать.";return;}
    string data=Parse(key);
    if(!subscription&&direct!=key)ReplaceRows(key);
 
    if(!loading)RememberServer();
-   Log("Профиль готов | "+(xstream!=null?"XHTTP":"VLESS"));config=data; server.Text=all.Count>0?all[Math.Max(0,selected)].Name:"Сервер";server.ToolTip=server.Text; toggle.IsEnabled=true;endpoint.Text="";
+   Log("Профиль готов | "+(xstream!=null?"XHTTP":ProtocolLabel()));config=data; server.Text=all.Count>0?all[Math.Max(0,selected)].Name:"Сервер";server.ToolTip=server.Text; toggle.IsEnabled=true;endpoint.Text="";
    info.Text=label.EndsWith("/ NONE")?"Внимание! В ссылке не включены TLS или REALITY.":"";
   }catch(FormatException e){info.Text=e.Message;}
   catch(Exception ex){Failure("Сохранение профиля",ex);info.Text="Не удалось прочитать или сохранить профиль.";}
-  finally{Details();}
+  finally{Details();Find<TextBlock>("ModeLabel").Text=ProtocolLabel()+"   /   "+NetworkLabel();}
  }
  [DllImport("kernel32.dll")]static extern IntPtr CreateJobObject(IntPtr a,string b);
  [DllImport("kernel32.dll")]static extern bool SetInformationJobObject(IntPtr a,int b,IntPtr c,int d);
@@ -169,7 +173,7 @@ partial class Gudini {
   Find<System.Windows.Shapes.Path>("Power").Stroke=new SolidColorBrush(active?Colors.MidnightBlue:Colors.White);
  }
  static void ReleaseCores(){
-  Log("Остановка VPN");
+  Log("Остановка VPN");StopBridges();
   if(proc!=null){
    try{if(!proc.HasExited)proc.Kill();proc.WaitForExit(2500);}catch{}
    proc.Dispose();proc=null;
@@ -185,10 +189,11 @@ partial class Gudini {
  static void ResetWindow(string msg){
   running=false;
   Find<StackPanel>("Panel").IsEnabled=true;
-  state.Text="Отключено";endpoint.Text="";info.Text=msg;toggle.Content="Подключить";
+  ShowPowerRunner(false);state.Text="Отключено";endpoint.Text="";info.Text=msg;toggle.Content="Подключить";
   IndicateConnection(false);
  }
  [STAThread] static int Main(string[] args){
+  AppDomain.CurrentDomain.AssemblyResolve+=EmbeddedYaml;
   System.Net.ServicePointManager.SecurityProtocol=System.Net.SecurityProtocolType.Tls12;
   if(args.Length>0&&(args[0]=="--tunnel"||args[0]=="--tunnel-test"))return TunnelMain(args);
   if(args.Length>0&&args[0]=="--apply-update")return UpdateWorker.Run(args);
@@ -202,12 +207,12 @@ partial class Gudini {
     var probePath=Path.Combine(dataFolder,Guid.NewGuid().ToString("N")+".tmp");
     using(var probeFile=new FileStream(probePath,FileMode.CreateNew,FileAccess.Write,FileShare.None,1,FileOptions.DeleteOnClose)){}
    }catch(Exception){
-    MessageBox.Show("Распакуйте Gudini Portable в папку, доступную для записи. Не удалось открыть папку Data.","Gudini 1.8.2");
+    MessageBox.Show("Распакуйте Gudini Portable в папку, доступную для записи. Не удалось открыть папку Data.","Gudini 1.8.3");
     return 1;
    }
   }
 #endif
-  Log("Запуск Gudini 1.8.2 · "+Edition);
+  Log("Запуск Gudini 1.8.3 · "+Edition);
   try{
    using(var stream=typeof(Gudini).Assembly.GetManifestResourceStream("Main.xaml"))win=(Window)XamlReader.Load(stream);
    var fonts=new Uri(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"core","fonts")+Path.DirectorySeparatorChar);
@@ -229,7 +234,7 @@ partial class Gudini {
    clock.Tick+=(s,e)=>{Tick();UpdateTray();};clock.Start();
    Changed();
    if(test){
-    Require(typeof(Gudini).Assembly.GetName().Version==new Version(1,8,2,0),"version");
+    Require(typeof(Gudini).Assembly.GetName().Version==new Version(1,8,3,0),"version");
     Require(new[]{file,settingsFile,collectionFile,TrafficPath()}.All(path=>Path.GetDirectoryName(path)==dataFolder),"data paths");
     StartBehavior(new Application(),true);
     Require(!win.IsVisible&&tray.Visible,"startup in tray");
@@ -237,6 +242,7 @@ partial class Gudini {
     ShowMenu(true);
     win.Show();win.UpdateLayout();
     Require(!toggle.IsEnabled&&Find<Grid>("Manage").IsVisible&&Find<PasswordBox>("Draft").IsVisible,"first launch");
+    TestNodeImports();
     IndicateConnection(true);IndicateConnection(false);
     draft.Password="vless://11111111-2222-4444-8888-555555555555@example.org:443?type=xhttp&security=tls";
     ApplyDraft();
@@ -247,6 +253,12 @@ partial class Gudini {
     Sample();win.UpdateLayout();
     Require(endpoint.Text=="","no idle subtitle");
     TestSnowfall();
+    ShowPowerRunner(true);
+    var runnerRotation=(RotateTransform)Find<Canvas>("PowerRunner").RenderTransform;
+    if(SystemParameters.ClientAreaAnimation)WaitUi(()=>runnerRotation.Angle>25);
+    win.UpdateLayout();RenderExample("runner.png");
+    ShowPowerRunner(false);
+    Require(!runnerRotation.HasAnimatedProperties&&runnerRotation.Angle==0,"runner reset");
     IndicateConnection(true);state.Text="Подключено";endpoint.Text="00:04:18";toggle.Content="Отключить";info.Text="Демонстрационные данные";win.UpdateLayout();
     var shot=new System.Windows.Media.Imaging.RenderTargetBitmap((int)win.ActualWidth,(int)win.ActualHeight,96,96,PixelFormats.Pbgra32);
     shot.Render(win);
@@ -292,14 +304,26 @@ partial class Gudini {
     try{PreferredServer(new List<string>{"vless://bad"},chosen);}catch(FormatException){invalidRejected=true;}
     Require(invalidRejected&&links[selected]==chosen,"reject unusable subscription");
     Require(MatchServer(new List<string>{rotated,chosen.Replace("11111111-","88888888-")},chosen)==-1,"ambiguous replacement");
-    ApplyRefresh(new Profile{input=savedUrl,list=changedList,index=changedList.IndexOf(chosen),expires=receivedExpiry+86400},library.active);
+    var beforeRefresh=all.ToDictionary(n=>links[n.Index],n=>n.Delay);
+    var updatedProfile=new Profile{input=savedUrl,list=changedList,index=changedList.IndexOf(chosen),expires=receivedExpiry+86400};
+    var changedKeys=changedList.ToList();changedKeys[0]=rotated;
+    minute.Start();
+    ApplyRefresh(new Profile{input=savedUrl,list=changedKeys,index=updatedProfile.index},library.active,true);
+    Require(minute.IsEnabled&&!refreshing&&all[0].PingText=="—"&&all[selected].Delay==68,"refresh keeps timer and skips changed keys");
+    minute.Stop();
+    ApplyRefresh(updatedProfile,library.active);
+    Require(!minute.IsEnabled&&!refreshing&&all.Skip(1).All(n=>n.Delay==beforeRefresh[links[n.Index]]),"refresh preserves latency by profile");
+    int refreshStamp=revision;
+    ApplyRefresh(updatedProfile,library.active,true);
+    Require(revision==refreshStamp,"metadata refresh leaves measurements intact");
     Require(links[selected]==chosen&&search.Text=="Германия"&&library.items[library.active].expires==receivedExpiry+86400,"refresh selection");
     var notice=Find<Border>("RefreshNotice");
     WaitUi(()=>notice.IsVisible&&notice.Opacity>.95);
-    Require(!notice.IsHitTestVisible,"nonblocking refresh notice");
+    Require(!notice.IsHitTestVisible&&info.Text==String.Empty,"refresh toast without footer");
     RenderExample("subscription-updated.png");
     WaitUi(()=>!notice.IsVisible);
-    TestCards();TestPreferences();TestSession();TestTimer();
+    TestCards();TestPreferences();testPing=()=>73;
+    try{TestSession();TestTimer();}finally{testPing=null;}
     foreach(var q in new[]{"type=tcp&security=reality&flow=xtls-rprx-vision&sni=example.org&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&sid=1234","security=tls&type=ws&path=%2Fa&host=example.org","type=grpc&security=tls&serviceName=test","type=httpupgrade&security=tls","type=tcp","type=h2&security=tls&host=example.org"}){
      secret.Password="vless://11111111-2222-4444-8888-555555555555@example.org:443?"+q+"#Test";
      Require(config!=null,info.Text);
@@ -340,6 +364,7 @@ partial class Gudini {
     busy=true;UpdateTray();Require(!trayRestart.Enabled,"restart during download");busy=false;
     secret.Password="vless://11111111-2222-4444-8888-555555555555@127.0.0.1:443?security=tls";
     Connect();WaitUi(()=>running&&state.Text=="Подключено");
+    Require(Find<Canvas>("PowerRunner").Visibility==Visibility.Collapsed&&!Find<Canvas>("PowerRunner").RenderTransform.HasAnimatedProperties,"runner stopped");
     var oldSession=session;
     win.Close();UpdateTray();
     Require(!win.IsVisible&&trayRestart.Enabled&&trayRestart.Text=="Перезапустить","tray restart available");

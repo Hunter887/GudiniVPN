@@ -403,6 +403,21 @@ partial class Gudini {
   var layer=new Rectangle{Width=440,Height=640,Fill=snow,CacheMode=new BitmapCache(1.5),Tag=seconds,RenderTransform=new TranslateTransform()};
   Canvas.SetLeft(layer,-20);field.Children.Add(layer);
  }
+ static void ShowPowerRunner(bool active){
+  var runner=Find<Canvas>("PowerRunner");
+  var rotation=(RotateTransform)runner.RenderTransform;
+  if(active){
+   if(runner.Visibility==Visibility.Visible)return;
+   runner.Visibility=Visibility.Visible;
+   if(SystemParameters.ClientAreaAnimation)
+    rotation.BeginAnimation(RotateTransform.AngleProperty,new DoubleAnimation(0,360,TimeSpan.FromSeconds(1.15)){
+     RepeatBehavior=RepeatBehavior.Forever
+    });
+  }else{
+   rotation.BeginAnimation(RotateTransform.AngleProperty,null);
+   runner.Visibility=Visibility.Collapsed;
+  }
+ }
  static void TestSnowfall(){
   var layers=Find<Canvas>("SnowField").Children.Cast<Rectangle>().ToArray();
   Require(layers.Length==3&&layers.All(r=>r.CacheMode is BitmapCache),"cached snow layers");

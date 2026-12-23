@@ -17,6 +17,7 @@ partial class Gudini {
   public NetworkOptions Network=new NetworkOptions();
   public bool Light,Glass,Black,Cards,Animate=true;
   public int Transparency=42;
+  public int PingMethod=1;
   public string Accent="lavender",Photo="",Avatar="";
   public bool Art=true, Flags=true, Bars=true, Compact=false, LongTimeout=false;
   public bool ToTray=true, Notify=true, AutoPing=true, PauseHidden=false, RememberOrder=false, Reverse=false;
@@ -62,7 +63,8 @@ partial class Gudini {
   }finally{if(File.Exists(tmp))File.Delete(tmp);}
  }
  static void ApplySettings(){
-  Find<TextBlock>("ModeLabel").Text="VLESS   /   "+NetworkLabel();
+  UpdatePingSelector();
+  Find<TextBlock>("ModeLabel").Text=ProtocolLabel()+"   /   "+NetworkLabel();
   ApplyAppearance();Details();RenderRows();
   foreach(var n in all)n.Set(n.Delay);
   Find<Border>("ChosenFlag").Visibility=prefs.Flags&&config!=null?Visibility.Visible:Visibility.Collapsed;
@@ -81,10 +83,10 @@ partial class Gudini {
   if(!show&&subscriptions!=(Find<Grid>("Manage").Visibility==Visibility.Visible))ShowMenu(subscriptions);
   AnimateSky();
   if(show){
-   priorMessage=info.Text;info.Text="Изменения сохраняются автоматически на этом компьютере.";
+   priorMessage=info.Text;info.Text=String.Empty;
    query.Clear();ShowOptions();if(Net.AutoNetwork)PreviewNetwork();
   }else{
-   if(info.Text=="Изменения сохраняются автоматически на этом компьютере."||info.Text=="Чтобы изменить сетевой режим, отключите VPN.")info.Text=priorMessage;
+   if(info.Text==String.Empty||info.Text=="Чтобы изменить сетевой режим, отключите VPN.")info.Text=priorMessage;
   }
  }
  static TextBlock Glyph(string glyph,double size){
@@ -154,7 +156,7 @@ partial class Gudini {
  static void ShowOptions(){
   string term=query.Text.Trim();
   if(Find<Grid>("Preferences").IsVisible)
-   info.Text=(running||stopping)&&(category==1||category==allTabs||term.Length>0)?"Чтобы изменить сетевой режим, отключите VPN.":"Изменения сохраняются автоматически на этом компьютере.";
+   info.Text=(running||stopping)&&(category==1||category==allTabs||term.Length>0)?"Чтобы изменить сетевой режим, отключите VPN.":String.Empty;
   bool filter=term.Length>0;
   Find<TextBlock>("QueryHint").Visibility=query.Text.Length==0?Visibility.Visible:Visibility.Collapsed;
   Find<Button>("ClearQuery").Visibility=query.Text.Length>0?Visibility.Visible:Visibility.Collapsed;
@@ -205,9 +207,9 @@ partial class Gudini {
   Option(0,"\uE8FD","Компактный список","Скрыть протокол в списке, чтобы видеть больше серверов.",()=>prefs.Compact,v=>prefs.Compact=v);
   Option(0,"\uE701","Индикатор пинга","Показывать деления рядом со временем ответа в миллисекундах.",()=>prefs.Bars,v=>prefs.Bars=v);
   NetworkSettings();
-  Option(1,"\uE823","Увеличенное время ожидания","Ждать ответ при замере пинга до 3 секунд вместо 1,5 секунды.",()=>prefs.LongTimeout,v=>prefs.LongTimeout=v);
+  Option(1,"\uE823","Увеличенное время ожидания","Ждать ответ до 8 секунд вместо 4 на каждую попытку.",()=>prefs.LongTimeout,v=>prefs.LongTimeout=v);
   Option(1,"\uE8CB","Запоминать порядок серверов","Сохранять выбранное направление сортировки по пингу между запусками.",()=>prefs.RememberOrder,v=>{prefs.RememberOrder=v;prefs.Reverse=descending;});
-  Option(1,"\uE72C","Автообновление пинга","Измерять задержку при загрузке серверов и затем каждую минуту.",()=>prefs.AutoPing,v=>prefs.AutoPing=v);
+  Option(1,"\uE72C","Автообновление пинга","Измерять при загрузке и каждую минуту. Режимы VPN расходуют трафик подписки.",()=>prefs.AutoPing,v=>prefs.AutoPing=v);
   ActionRow(1,"\uE8C7","Активная подписка","Загрузить список серверов и срок действия. Провайдер получит HWID для своего домена.","Обновить",()=>{
    if(links.Count==0){info.Text="Сначала добавьте HTTPS-подписку.";return;}
    SetScreen(false);RefreshCurrent();

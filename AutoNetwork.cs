@@ -12,7 +12,7 @@ partial class Gudini {
  enum NetworkKind { Unknown, Private, Public, Domain }
  sealed class NetworkPlan {
   public NetworkKind kind;
-  public bool useProxy,allowFallback;
+  public bool useProxy;
   public string reason;
   public string Summary {
    get {
@@ -74,14 +74,13 @@ partial class Gudini {
   else if(kind==NetworkKind.Unknown)p.reason="Сохраняем настройки Windows.";
   else{
    p.useProxy=kind==NetworkKind.Domain||!admin;
-   p.allowFallback=!p.useProxy;
-   p.reason=p.useProxy?"Только приложения с поддержкой прокси Windows.":"Если TUN не заработает, проверим системный прокси.";
+   p.reason=p.useProxy?"Только приложения с поддержкой прокси Windows.":"Системный туннель TUN.";
   }
   return p;
  }
  static byte AutomaticFlags(byte manual,NetworkPlan plan){
   // Preserve DNS, retry and Kill Switch. Never forward a stored LAN bit.
-  return (byte)((manual&60)|(plan.useProxy?2:1)|((plan.allowFallback||plan.useProxy)?128:0));
+  return (byte)((manual&60)|(plan.useProxy?2:1)|(plan.useProxy?128:0));
  }
  static NetworkPlan InspectNetwork(bool kill,bool custom){
   return ChooseNetwork(DetectNetwork(),IsAdmin(),ProxyProtected(),kill,custom);
@@ -108,14 +107,14 @@ partial class Gudini {
   foreach(NetworkKind kind in Enum.GetValues(typeof(NetworkKind))){
    foreach(bool admin in new[]{true,false}){
     foreach(var locked in new[]{ChooseNetwork(kind,admin,true,false,false),ChooseNetwork(kind,admin,false,true,false),ChooseNetwork(kind,admin,false,false,true)})
-     Require(!locked.useProxy&&!locked.allowFallback,"protected network");
+     Require(!locked.useProxy,"protected network");
    }
   }
   Require(AutomaticFlags(65,ChooseNetwork(NetworkKind.Domain,true,false,false,false))==130,"domain proxy without LAN");
-  Require(AutomaticFlags(66,ChooseNetwork(NetworkKind.Private,true,false,false,false))==129,"TUN with proxy fallback");
+  Require(AutomaticFlags(66,ChooseNetwork(NetworkKind.Private,true,false,false,false))==1,"TUN without proxy fallback");
   Require(AutomaticFlags(99,ChooseNetwork(NetworkKind.Public,false,false,true,false))==33,"kill switch without proxy fallback");
   Require(AutomaticFlags(65,ChooseNetwork(NetworkKind.Domain,true,true,false,false))==1,"keep managed proxy");
-  Require(ChooseNetwork(NetworkKind.Private,true,false,false,false).allowFallback,"private TUN");
+  Require(!ChooseNetwork(NetworkKind.Private,true,false,false,false).useProxy,"private TUN");
   Require(ChooseNetwork(NetworkKind.Public,false,false,false,false).useProxy,"standard account");
   Require(!ChooseNetwork(NetworkKind.Unknown,false,false,false,false).useProxy,"unknown network");
   var legacy=json.Deserialize<NetworkOptions>("{\"Tun\":false,\"Proxy\":true,\"Lan\":true}");

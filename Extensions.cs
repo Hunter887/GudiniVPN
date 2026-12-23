@@ -15,9 +15,9 @@ using Map=System.Collections.Generic.Dictionary<string,object>;
 partial class Gudini {
  static readonly JavaScriptSerializer json=new JavaScriptSerializer{RecursionLimit=24};
  static Process xp;
- static Map xstream;
- static string xhost,xid;
- static int xport;
+ [ThreadStatic] static Map xstream;
+ [ThreadStatic] static string xhost,xid;
+ [ThreadStatic] static int xport;
 
  static Button refresh;
 
@@ -33,22 +33,14 @@ partial class Gudini {
   raw=raw.Trim().TrimStart('\ufeff');
   Require(raw.Length>0,"Сервер вернул пустую подписку. Проверьте её статус у провайдера.");
   Require(!raw.StartsWith("<"),"Сервер вернул веб-страницу. Нужна ссылка для импорта в VPN-клиент.");
-  Require(!raw.StartsWith("{")&&!raw.StartsWith("["),"Получен JSON. Выберите у провайдера подписку в формате VLESS или Base64.");
-  if(!raw.Contains("://")){
-   string b=String.Concat(raw.Where(c=>!Char.IsWhiteSpace(c))).Replace('-','+').Replace('_','/');
-   try{raw=Encoding.UTF8.GetString(Convert.FromBase64String(b.PadRight((b.Length+3)/4*4,'=')));}
-   catch{throw new FormatException("Нужна подписка со списком VLESS в текстовом формате или Base64.");}
-  }
-  var list=raw.Split('\r','\n').Select(x=>x.Trim()).Where(x=>x.StartsWith("vless://",StringComparison.OrdinalIgnoreCase)&&x.Length<=16384).Distinct().Take(500).ToList();
-  Require(list.Count>0,"В ответе нет VLESS-ссылок. Выберите текстовую подписку или Base64.");
-  return list;
+  return ImportNodes(raw);
  }
  static HttpWebRequest Request(Uri url){
   var req=(HttpWebRequest)WebRequest.Create(url);
   req.Timeout=15000;req.ReadWriteTimeout=15000;req.AllowAutoRedirect=false;
   req.AutomaticDecompression=DecompressionMethods.GZip|DecompressionMethods.Deflate;
   req.KeepAlive=false;
-  req.UserAgent="Gudini/1.8.2 (Windows)";
+  req.UserAgent="Gudini/1.8.3 (Windows)";
   req.Accept="text/plain, application/octet-stream, */*;q=0.5";
   req.Headers["x-hwid"]=Hwid(url.IdnHost);
   req.Headers["x-device-os"]="Windows";
@@ -181,7 +173,11 @@ partial class Gudini {
    outbound.Add(new {tag=tag,protocol="vless",settings=new {vnext=new[]{new {address=x.Address.ToString(),port=x.Port,users=new[]{new {id=x.Id,encryption="none"}}}}},streamSettings=x.Stream});
    routes.Add(new {type="field",inboundTag=new[]{"in-"+tag},outboundTag=tag});
   }
-  if(Net.Tun)((Map)((System.Collections.IList)sb["inbounds"])[0])["route_exclude_address"]=skip.Distinct().ToArray();
+  if(Net.Tun){
+   var tun=(Map)((System.Collections.IList)sb["inbounds"])[0];
+   if(tun.ContainsKey("route_exclude_address"))skip.AddRange(((System.Collections.IList)tun["route_exclude_address"]).Cast<string>());
+   tun["route_exclude_address"]=skip.Distinct().ToArray();
+  }
   data=json.Serialize(sb);
   return json.Serialize(new {log=new {loglevel="warning"},inbounds=inbound,outbounds=outbound,routing=new {rules=routes}});
  }

@@ -62,7 +62,7 @@ partial class Gudini {
   Option(1,"\uE945","AI-DNS","Google DoH через VPN для Gemini и AI Studio.",()=>Net.Ai,v=>Net.Ai=v);
   Option(1,"\uE774","RU-оптимизация","Яндекс DNS в авторежиме и определение доменов HTTP, TLS и QUIC.",()=>Net.Ru,v=>Net.Ru=v);
   options.Add(new Setting{Group=1,Icon="\uE968",Title="DNS-резолвер",Description="В режиме «Авто» при сбое DoH адрес сервера запрашивается у DNS Windows",Editor=ResolverMenu});
-  Option(1,"\uE72C","Автопереподключение","Перезапуск при сбое. Проверка связи каждые 30 с.",()=>Net.Retry,v=>Net.Retry=v);
+  Option(1,"\uE72C","Автопереподключение","Перезапустить VPN при остановке ядра.",()=>Net.Retry,v=>Net.Retry=v);
   Option(1,"\uE72E","Kill Switch","Блокировать прямой выход в интернет до отключения TUN. Отключает LAN.",()=>Net.Kill,v=>{Net.Kill=v;if(v)Net.Tun=true;Net.Normalize();});
   Option(1,"\uE839","Разрешить LAN","Прокси без пароля в частной сети. Только для доверенной сети.",()=>Net.Lan,v=>Net.Lan=v);
   ActionRow(1,"\uE839","Локальный прокси","HTTP и SOCKS5 при подключении. Нажмите адрес для копирования.",ProxyAddress,()=>{
@@ -159,6 +159,17 @@ partial class Gudini {
   }
   if(ip!=null)outbound["server"]=ip.ToString();
   if(Net.Tun&&remoteFallback==0&&physicalAdapter!=null)outbound["bind_interface"]=physicalAdapter;
+  var bypassHosts=new List<string>();
+  foreach(var item in outputs.OfType<Map>().ToArray()){
+   if((string)item["type"]=="wg-bridge"){
+    IPAddress address;
+    if(IPAddress.TryParse((string)item["server"],out address))bypassHosts.Add(ServerPrefix(address));
+   }
+  }
+  if(Net.Tun&&bypassHosts.Count>0){
+   if(ip!=null&&remoteFallback!=0)bypassHosts.Add(ServerPrefix(ip));
+   ((Map)input[0])["route_exclude_address"]=bypassHosts.Distinct().ToArray();
+  }
   return json.Serialize(new {log=new {level="info"},dns=new {servers=servers,rules=dnsRules,reverse_mapping=domains,final="remote",strategy=remoteFallback!=0?"ipv4_only":"prefer_ipv4"},inbounds=input,outbounds=outputs,
    route=new {rule_set=sets,auto_detect_interface=true,default_domain_resolver="bootstrap",final="vpn",rules=rules}});
  }
@@ -217,7 +228,7 @@ partial class Gudini {
   packet.AddRange(new byte[]{0,0,(byte)kind,0,1});
   IntPtr zero=IntPtr.Zero,client=zero,server=zero,request=zero;
   try{
-   client=WinHttpOpen("Gudini/1.8.2",1,null,null,0);
+   client=WinHttpOpen("Gudini/1.8.3",1,null,null,0);
    Check(client!=zero,"DNS");
    Check(WinHttpSetTimeouts(client,2500,3000,3000,3000),"DNS таймер");
    int retries=1,disable=1|2|4;
@@ -314,7 +325,7 @@ partial class Gudini {
   IntPtr zero=IntPtr.Zero,client=zero,server=zero,request=zero;
   string mode=tun?"TUN":"прокси";
   try{
-   client=WinHttpOpen("Gudini/1.8.2",tun?1:3,tun?null:ProxyAddress,null,0);
+   client=WinHttpOpen("Gudini/1.8.3",tun?1:3,tun?null:ProxyAddress,null,0);
    Check(client!=zero,"сеанс проверки",false);
    Check(WinHttpSetTimeouts(client,2500,3000,3000,4000),"таймер",false);
    int retries=1;
@@ -376,16 +387,6 @@ partial class Gudini {
   return ok;
  }
  static bool CheckLink(){return CheckPath(Net.Tun);}
- static int VerifyLink(bool tun,Func<bool,bool> path){
-  if(path(tun))return 1;
-  if(tun&&path(false)){
-   // The proxy can be ready before Windows finishes installing the TUN routes.
-   Log("Прокси отвечает, повторная проверка TUN без перезапуска");
-   System.Threading.Thread.Sleep(450);
-   return path(true)?1:12;
-  }
-  return 11;
- }
 }
 partial class Gudini {
  // Matching native Windows SDK layouts for the x64 build. Filters live only in this WFP session.
@@ -525,10 +526,6 @@ partial class Gudini {
    IPAddress.Parse("fdac:4041:77::1").GetAddressBytes().CopyTo(routeInfo,16);
    Require(TunAddress(routeInfo),"TUN IPv6");
    Require(!CheckSites(host=>false)&&CheckSites(host=>host=="cp.cloudflare.com"),"reachability fallback");
-   Require(VerifyLink(true,t=>!t)==12&&VerifyLink(true,t=>false)==11&&VerifyLink(true,t=>t)==1,"TUN verification");
-   int checks=0;
-   Require(VerifyLink(true,t=>!t||++checks==2)==1&&checks==2,"TUN delayed readiness");
-   Require(VerifyLink(false,t=>!t)==1&&VerifyLink(false,t=>false)==11,"proxy verification");
    Net.Tun=true;remoteFallback=2;
    physicalAdapter=NetworkInterface.GetAllNetworkInterfaces().Where(a=>a.OperationalStatus==OperationalStatus.Up&&a.NetworkInterfaceType!=NetworkInterfaceType.Loopback).Select(a=>a.Name).FirstOrDefault();
    try{
@@ -543,11 +540,7 @@ partial class Gudini {
    }finally{remoteFallback=0;physicalAdapter=null;Net.Tun=false;}
    var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();
    int port=((IPEndPoint)listener.LocalEndpoint).Port;
-   try{
-    var route=new PingRoute(IPAddress.Loopback,NetworkInterface.GetAllNetworkInterfaces().First(n=>n.NetworkInterfaceType==NetworkInterfaceType.Loopback).Name);
-    Require(Task.Run(()=>Echo("unused.invalid",route,port,true)).Result>0,"direct TCP to session IP");
-    Require(Task.Run(()=>Echo("unused.invalid",new PingRoute(IPAddress.Loopback,"Gudini"),port,true)).Result<0,"reject virtual adapter");
-   }finally{listener.Stop();}
+   listener.Stop();
    try{
     Launch("run",Parse(sample+"tcp",ip,port));
     WaitUi(()=>ready||proc.HasExited);

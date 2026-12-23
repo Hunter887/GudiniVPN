@@ -346,7 +346,7 @@ partial class Gudini {
   check.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
   Require(updateSetting.Description=="У вас последняя версия","manual updates");
   var next=new Version(CurrentBuild.Major,CurrentBuild.Minor,Math.Max(0,CurrentBuild.Build)+1);
-  var test=new ReleaseInfo{tag_name="v"+next,draft=false,prerelease=false,assets=new[]{"setup.exe","Gudini-1.8.2-Portable-x64.zip"}.Select(n=>new ReleaseFile{
+  var test=new ReleaseInfo{tag_name="v"+next,draft=false,prerelease=false,assets=new[]{"setup.exe","Gudini-1.8.3-Portable-x64.zip"}.Select(n=>new ReleaseFile{
    name=n,state="uploaded",digest="sha256:"+new string('a',64),size=48000000,browser_download_url="https://github.com/"+ReleaseRepo+"/releases/download/v"+next+"/"+n}).ToArray()};
   var data=json.Serialize(test);
   string page=String.Concat(test.assets.Select(a=>"<li class=\"Box-row\"><a href=\""+new Uri(a.browser_download_url).AbsolutePath+"\">"+a.name+"</a><span>"+a.digest+"</span></li>"));

@@ -22,9 +22,10 @@ partial class Gudini {
   return new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
  }
  static bool CoreStopped(){
-  return proc==null||proc.HasExited||(xp!=null&&xp.HasExited);
+  return bridges.Any(p=>p.HasExited)||proc==null||proc.HasExited||(xp!=null&&xp.HasExited);
  }
  static void RunCores(string active,Task stop,IPAddress ip){
+  if(!stop.IsCompleted)StartBridges(ref active);
   if(xstream!=null||Net.Tun&&extraRoutes.Values.Any(x=>x.Stream!=null)){
    if(stop.IsCompleted)return;
    StartX(ref active,ip);
@@ -32,29 +33,11 @@ partial class Gudini {
   if(stop.IsCompleted)return;
   using(var check=Launch("check",active)){
    if(!check.WaitForExit(5000)){check.Kill();throw new TimeoutException();}
-   Require(check.ExitCode==0,"Ядро отклонило параметры VLESS.");
+   Require(check.ExitCode==0,"Ядро отклонило параметры сервера.");
   }
   if(stop.IsCompleted)return;
   ready=false;
   Launch("run",active);
- }
- // This runs only inside the isolated worker, before Windows routes change.
- static bool Preflight(string key,IPAddress ip,Task stop){
-  bool tun=Net.Tun,lan=Net.Lan;
-  try{
-   Net.Tun=false;Net.Lan=false;
-   Log("Проверка HTTPS до TUN");
-   RunCores(Parse(key,ip),stop,ip);
-   var limit=Stopwatch.StartNew();
-   while(!stop.IsCompleted&&!ready&&!CoreStopped()&&limit.ElapsedMilliseconds<4000)Thread.Sleep(40);
-   if(stop.IsCompleted||!ready||CoreStopped())return false;
-   var result=Task.Run(()=>CheckPath(false));
-   while(!stop.IsCompleted&&!CoreStopped()&&!result.IsCompleted)Thread.Sleep(40);
-   return !stop.IsCompleted&&!CoreStopped()&&result.Result;
-  }finally{
-   Net.Tun=tun;Net.Lan=lan;
-   ReleaseCores();
-  }
  }
  // The worker has no WPF window. Losing the UI pipe ends its only session.
  static int TunnelMain(string[] args){
@@ -111,28 +94,14 @@ partial class Gudini {
      catch(System.Net.Sockets.SocketException e){Failure("Порт прокси",e);pipe.WriteByte(8);return 5;}
      finally{local.Stop();}
     }
-    int addressIndex=0;
     IPAddress ip=candidates[0];
     NetworkGuard guard=null;
     try{if(!demo&&Net.Kill)guard=new NetworkGuard(ip,uri.Port);}
     catch(Exception e){Failure("Kill Switch",e);pipe.WriteByte(9);return 5;}
     using(guard){
-     if(!demo&&Net.Tun){
-      pipe.WriteByte(10);
-      while(!Preflight(key,ip,stop)){
-       if(stop.IsCompleted)return 0;
-       if(guard!=null||addressIndex+1>=Math.Min(2,candidates.Length)){
-        Log("Нет ответа через сервер до запуска TUN");
-        pipe.WriteByte(13);return 5;
-       }
-       ip=candidates[++addressIndex];
-      }
-      if(stop.IsCompleted)return 0;
-      Log("Проверка до TUN успешна");
-     }
      ProxyScope proxy=null;
      bool connected=false,simulateDrop=demo&&Net.Retry;
-     int failures=0,attempt=0;
+     int failures=0;
      try{
       while(!stop.IsCompleted){
        try{
@@ -150,44 +119,7 @@ partial class Gudini {
         while(!stop.IsCompleted&&!ready&&!CoreStopped()&&DateTime.UtcNow<deadline)Thread.Sleep(60);
         if(stop.IsCompleted)break;
         if(!ready||CoreStopped())throw new InvalidOperationException();
-        if(!demo){
-         pipe.WriteByte(10);
-         Log("Проверка соединения | "+Net.Mode()+" | попытка "+(attempt+1));
-         var test=Task.Run(()=>VerifyLink(Net.Tun,CheckPath));
-         while(!test.IsCompleted&&!stop.IsCompleted&&!CoreStopped())Thread.Sleep(75);
-         if(stop.IsCompleted)break;
-         if(CoreStopped())throw new InvalidOperationException();
-         int outcome=test.Result;
-         if(outcome!=1){
-          Log(outcome==12?"Прокси отвечает, трафик TUN не проходит":"Нет ответа через VPN от обоих проверочных сайтов");
-          if(attempt<1){
-           if(Net.Tun&&remoteFallback==0){
-            remoteFallback=ResolverOrder()[0]==1||ResolverOrder()[0]==4?2:1;
-            Log("Повтор TUN | отдельный маршрут до проверенного IP | system | MTU 1280 | DNS "+resolverNames[remoteFallback]);
-           }else if(guard==null&&candidates.Length>1){
-            addressIndex=(addressIndex+1)%candidates.Length;
-            ip=candidates[addressIndex];
-            Log("Повтор с другим IP того же сервера");
-           }else if(!Net.Retry){
-            if(!connected){pipe.WriteByte((byte)outcome);return 5;}
-            throw new IOException();
-           }
-           attempt++;ReleaseCores();Thread.Sleep(400);continue;
-          }
-          if(!connected&&automatic&&Net.Tun&&!Net.Kill&&!profile.custom&&guard==null&&!ProxyProtected()){
-           // Preflight succeeded and both TUN attempts failed. Recheck before editing Windows settings.
-           ReleaseCores();remoteFallback=0;physicalAdapter=null;attempt=0;
-           Net.Tun=false;Net.Proxy=true;Net.Lan=false;
-           pipe.WriteByte(16);
-           Log("Авто · TUN недоступен, проверяем системный прокси");
-           continue;
-          }
-          if(!connected){pipe.WriteByte((byte)(Net.Tun&&outcome==11?15:outcome));return 5;}
-          throw new IOException();
-         }
-         Log("Доступ через VPN проверен");
-        }
-        attempt=0;
+        // Core readiness is enough. Internet reachability is tested only on request.
         if(!demo&&Net.Proxy&&proxy==null){
          if(automatic&&ProxyProtected()){pipe.WriteByte(17);return 5;}
          proxy=new ProxyScope(Microsoft.Win32.Registry.CurrentUser.OpenSubKey(InternetSettings,true),automatic);
@@ -198,16 +130,8 @@ partial class Gudini {
          Thread.Sleep(1000);
          throw new IOException("Test connection drop");
         }
-        var next=DateTime.UtcNow.AddSeconds(30);
-        Task<bool> probe=null;
-        int missed=0;
         while(!stop.IsCompleted){
          if(CoreStopped())throw new InvalidOperationException();
-         if(!demo&&Net.Retry&&probe==null&&DateTime.UtcNow>=next)probe=Task.Run(()=>CheckLink());
-         if(probe!=null&&probe.IsCompleted){
-          missed=probe.Result?0:missed+1;probe=null;next=DateTime.UtcNow.AddSeconds(30);
-          if(missed>=2)throw new TimeoutException();
-         }
          Thread.Sleep(100);
         }
        }catch(Exception e){
@@ -289,11 +213,6 @@ partial class Gudini {
     while(!cancelled){
      int n=pipe.ReadAsync(signal,0,1).GetAwaiter().GetResult();
      if(n==0){status=3;break;}
-     if(signal[0]==16&&auto&&plan!=null&&plan.allowFallback){
-      flags=(byte)((flags&~1)|2);pingRoute=null;
-      plan=new NetworkPlan{kind=plan.kind,useProxy=true,reason="TUN не прошёл проверку. Только приложения с поддержкой прокси Windows."};
-      continue;
-     }
      if(signal[0]==14){
       var reader=new BinaryReader(pipe,Encoding.UTF8,true);
       pingRoute=new PingRoute(IPAddress.Parse(reader.ReadString()),reader.ReadString());
@@ -301,7 +220,7 @@ partial class Gudini {
      }
      if(signal[0]==1)generation++;
      status=signal[0];
-     if(status!=1&&status!=5&&status!=6&&status!=10){
+     if(status!=1&&status!=5&&status!=6){
       Log("Подключение не выполнено | код "+status);break;
      }
     }
@@ -360,7 +279,9 @@ partial class Gudini {
   Require(session==current&&running&&selected==index,"invalid server keeps session");
   links[other.Index]=previous;
   var updated=links.ToList();updated.Add(links[0]+"-new");
+  int previousDelay=all[selected].Delay;
   ApplyRefresh(new Profile{input=savedUrl,list=updated,index=selected},library.active);
+  Require(all[selected].Delay==previousDelay&&!refreshing,"connected refresh preserves ping");
   Require(all.Count==updated.Count&&session==current&&running&&selected==index,"refresh while connected");
   win.Close();
   Require(!win.IsVisible&&tray.Visible&&running&&!closing&&session==current&&!current.task.IsCompleted,"tray hide");
@@ -387,7 +308,10 @@ partial class Gudini {
   Net.Retry=false;
   Require(running,"second connection");
   current=session;Connect();
+  var runner=Find<Canvas>("PowerRunner");
+  Require(stopping&&state.Text=="Отключение…"&&runner.Visibility==System.Windows.Visibility.Visible,"disconnect runner");
   WaitUi(()=>!stopping&&current.task.IsCompleted);
+  Require(runner.Visibility==System.Windows.Visibility.Collapsed&&!runner.RenderTransform.HasAnimatedProperties,"disconnect runner stopped");
   Require(toggle.IsEnabled&&selected==index,"reconnect");
   prefs.Hotkeys=true;
   Shortcut(toggleId);
@@ -402,11 +326,12 @@ partial class Gudini {
   selected=index;Changed();RenderRows();
   Connect();current=session;Connect();
   WaitUi(()=>!stopping&&current.task.IsCompleted);
-  Require(toggle.IsEnabled&&!running&&win==window,"cancel");
+  Require(toggle.IsEnabled&&!running&&win==window&&Find<Canvas>("PowerRunner").Visibility==System.Windows.Visibility.Collapsed,"cancel");
   search.Clear();
   Connect();current=session;
-  current.status=10;Tick();
+  Require(current.status!=10,"no verification phase");
   Require(state.Text=="Подключение…"&&endpoint.Text==""&&server.Text==all[index].Name,"connecting view");
+  Require(Find<Canvas>("PowerRunner").Visibility==System.Windows.Visibility.Visible,"runner visible");
   win.UpdateLayout();RenderExample("connecting.png");
   int lastChoice=(index+2)%all.Count;
   rows.SelectedItem=all[(index+1)%all.Count];
@@ -425,7 +350,7 @@ partial class Gudini {
   rows.SelectedItem=all[index];
   Require(!running&&selected==index,"offline selection");
  }
- static bool closing,stopping,checkingLink;
+ static bool closing,stopping;
  static void Connect(){
   if(stopping)return;
   if(running){Disconnect("VPN отключён.");return;}
@@ -441,8 +366,8 @@ partial class Gudini {
    }
    session=new Session(testing);preview=null;
    ResetMeasurements();
-   running=true;checkingLink=false;start=DateTime.UtcNow;
-   state.Text="Подключение…";toggle.Content="Отменить";endpoint.Text="";
+   running=true;start=DateTime.UtcNow;
+   ShowPowerRunner(true);state.Text="Подключение…";toggle.Content="Отменить";endpoint.Text="";
    Find<StackPanel>("Panel").IsEnabled=false;
    RedrawOptions();
    info.Text=Net.AutoNetwork?"Определяем сеть Windows…":!Net.Tun?"Запуск локального прокси…":IsAdmin()?"Запускается сетевой интерфейс Windows…":"Подтвердите запуск VPN в окне Windows.";
@@ -456,7 +381,7 @@ partial class Gudini {
   SaveTraffic();
   var current=session;session=null;
   ResetMeasurements();Details();
-  toggle.IsEnabled=false;state.Text="Отключение…";
+  ShowPowerRunner(true);toggle.IsEnabled=false;state.Text="Отключение…";
   if(current!=null)current.Dispose();
   if(closing)return;
   var timer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMilliseconds(80)};
@@ -468,10 +393,14 @@ partial class Gudini {
    bool blocked=switchingServer&&current!=null&&current.cleanupFailed;
    if(blocked)switchingServer=false;
    ResetWindow(message);
-   Find<TextBlock>("ModeLabel").Text="VLESS   /   "+NetworkLabel();
+   Find<TextBlock>("ModeLabel").Text=ProtocolLabel()+"   /   "+NetworkLabel();
    stopping=false;if(Net.AutoNetwork&&Find<Grid>("Preferences").IsVisible)PreviewNetwork();RedrawOptions();
+   if(deferredProfile){
+    deferredProfile=false;
+    var profile=library.items[library.active];
+    RefreshSubscriptionRows(profile,profile.index);
+   }
    if(!switchingServer&&prefs.AutoPing)Measure();
-   if(deferredProfile){deferredProfile=false;string filter=search.Text;LoadActive();search.Text=filter;}
    Find<StackPanel>("Panel").IsEnabled=!busy;
    toggle.IsEnabled=config!=null&&!busy;
    UpdateReloadButton();FinishSelection();
@@ -483,7 +412,6 @@ partial class Gudini {
   if(!running||session==null)return;
   var age=DateTime.UtcNow-start;
   int status=session.status;
-  if(status!=10)checkingLink=false;
   switch(status){
    case 0:
     if(age.TotalSeconds>45)Disconnect("Время ожидания подключения истекло.");
@@ -491,11 +419,11 @@ partial class Gudini {
    case 1:
     PollMeter(session);
     if(state.Text!="Подключено"){
-     IndicateConnection(true);start=DateTime.UtcNow;age=TimeSpan.Zero;
+     ShowPowerRunner(false);IndicateConnection(true);start=DateTime.UtcNow;age=TimeSpan.Zero;
      state.Text="Подключено";toggle.Content="Отключить";
-     if(session.UsesTun){ResetMeasurements();if(prefs.AutoPing)Measure();else MeasureCurrent();}
+     if(!testing){ResetMeasurements();if(prefs.AutoPing)Measure();}
      Details();
-     Find<TextBlock>("ModeLabel").Text="VLESS   /   "+NetworkLabel();
+     Find<TextBlock>("ModeLabel").Text=ProtocolLabel()+"   /   "+NetworkLabel();
      RedrawOptions();
      info.Text=Net.AutoNetwork&&session.plan!=null&&session.plan.useProxy?"Системный прокси · только приложения с поддержкой прокси Windows · LAN выключен":NetworkLabel()+"   ·   "+ProxyAddress+(Net.Kill?"   ·   Kill Switch активен":"");
     }
@@ -503,23 +431,12 @@ partial class Gudini {
     break;
    case 5:case 6:
     if(state.Text=="Повторный запуск…"||state.Text=="Связь потеряна")break;
-    state.Text=session.status==5?"Повторный запуск…":"Связь потеряна";
+    ShowPowerRunner(true);state.Text=session.status==5?"Повторный запуск…":"Связь потеряна";
     endpoint.Text=Net.Kill?"Kill Switch активен":"Ожидание сети";
     info.Text=Net.Kill?"Прямой доступ заблокирован до отключения VPN.":"Восстанавливаем соединение.";
     IndicateConnection(false);Details();break;
-   case 10:
-    if(!checkingLink){
-     checkingLink=true;state.Text="Подключение…";endpoint.Text="";info.Text="";
-     IndicateConnection(false);toggle.Content="Отменить";Details();
-     start=DateTime.UtcNow;
-    }else if(age.TotalSeconds>50)Disconnect("Проверка VPN заняла слишком много времени. Попробуйте другой сервер.");
-    break;
    case 18:Disconnect("Не удалось загрузить геоданные или подключить сервер правила. Проверьте «Правила».");break;
    case 17:Disconnect("Настройки прокси Windows изменились. Подключитесь заново для проверки сети.");break;
-   case 13:Disconnect("Через этот сервер сайты не ответили. TUN не запущен. Выберите другой сервер. Код 13.");break;
-   case 15:Disconnect("До включения TUN сервер отвечал. Попробуйте системный прокси в «Сети». Код 15.");break;
-   case 11:Disconnect("Нет ответа от двух сайтов. Попробуйте другой сервер. Код 11.");break;
-   case 12:Disconnect("Прокси работает, TUN не отвечает. В «Сети» попробуйте системный прокси. Код 12.");break;
    case 7:Disconnect("Не найден IP сервера. Выберите другой DNS-резолвер в настройках сети.");break;
    case 8:Disconnect("Порт 7897 занят или недоступен. Проверьте другие VPN и прокси.");break;
    case 9:Disconnect("Не удалось включить Kill Switch. Подключение отменено.");break;

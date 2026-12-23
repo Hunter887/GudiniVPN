@@ -84,7 +84,7 @@ partial class Gudini {
   selected=target;
   if(clearFilter)search.Clear();
   if(stopping||busy){
-   if(switchingServer){IndicateConnection(false);state.Text="Подключение…";endpoint.Text="";info.Text="";}
+   if(switchingServer){IndicateConnection(false);ShowPowerRunner(true);state.Text="Подключение…";endpoint.Text="";info.Text="";}
    server.Text=all[target].Name;server.ToolTip=server.Text;
    Details();RenderRows();
   }else FinishSelection();

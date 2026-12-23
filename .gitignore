@@ -11,6 +11,8 @@
 !/AutoNetwork.cs
 !/AppPicker.cs
 !/RuleDialog.cs
+!/Protocols.cs
+!/ImportNodes.cs
 !/Appearance.cs
 !/Behavior.cs
 !/Diagnostics.cs
@@ -22,6 +24,7 @@
 !/Rules.cs
 !/ServerCards.cs
 !/Servers.cs
+!/VpnPing.cs
 !/Settings.cs
 !/Tray.cs
 !/Tunnel.cs
@@ -35,6 +38,8 @@
 /core/*
 !/core/LICENSE
 !/core/LICENSE-Xray.txt
+!/core/LICENSE-mihomo.txt
+!/core/LICENSE-YamlDotNet.txt
 !/core/LICENSE-flags.txt
 !/core/LICENSE-Manrope.txt
 !/core/fonts/

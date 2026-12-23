@@ -19,6 +19,7 @@ partial class Gudini {
  static string FavoriteKey(Uri u){
   var q=HttpUtility.ParseQueryString(u.Query);
   string value=String.Join("|",u.Authority,q["type"]??"tcp",q["security"]??"none",q["sni"],q["host"],q["path"],q["serviceName"],u.Fragment);
+  if(u.Scheme!="vless")value=u.Scheme+"|"+value;
   using(var sha=SHA256.Create())return Convert.ToBase64String(sha.ComputeHash(Encoding.UTF8.GetBytes(value)));
  }
  static string CountryName(string code){
@@ -77,6 +78,7 @@ partial class Gudini {
    DockPanel.SetDock(flag,Dock.Left);body.Children.Add(flag);
   }
   var ping=CardText("",12,"#D6BEFF",FontWeights.SemiBold);
+  ping.SetBinding(FrameworkElement.ToolTipProperty,new Binding("PingHint"));
   ping.SetBinding(TextBlock.TextProperty,new Binding("CardPing"));
   ping.SetBinding(TextBlock.ForegroundProperty,new Binding("Tint"));
   ping.Margin=new Thickness(5,0,0,0);

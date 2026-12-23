@@ -4,7 +4,6 @@ using System.ComponentModel;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
-using System.Net.NetworkInformation;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web;
@@ -32,8 +31,9 @@ partial class Gudini {
   public string Detail {get;set;}
   public int Delay=-2;
   public int ManualVersion;
-  public string PingText {get{return Delay==-2?"…":Delay<0?"Нет ответа":Delay==0?"<1 мс":Delay+" мс";}}
-  public string CardPing {get{return Delay==-1?"—":PingText;}}
+  public string PingText {get{return Delay==-5?"—":Delay==-4?"Только UDP":Delay==-2?"…":Delay==-3?"Пропущен":Delay<0?"Нет ответа":Delay==0?"<1 мс":Delay+" мс";}}
+  public string PingHint {get{return PingHelp[Method];}}
+  public string CardPing {get{return PingText;}}
   public string Tint {get{return Tone(Delay<0?"#A59ABF":Delay<100?"#DBC8FF":Delay<200?"#BE9FFF":"#A99BC4").ToString();}}
   public string Bars {get{return Delay<0?"M0 8 H11 V10 H0Z":"M0 9 h3 v4 h-3 Z"+(Delay<200?" M5 5 h3 v8 h-3 Z":"")+(Delay<100?" M10 1 h3 v12 h-3 Z":"");}}
   public event PropertyChangedEventHandler PropertyChanged;
@@ -44,16 +44,23 @@ partial class Gudini {
   public Node(string raw,int i){
    Index=i;Name="Ошибка ссылки";Detail="Проверьте параметры сервера";Host="";
    Uri u;
-   if(!Uri.TryCreate(raw,UriKind.Absolute,out u)||u.Scheme!="vless"||u.Port<1||u.Host.Length==0)return;
+   if(!Uri.TryCreate(raw,UriKind.Absolute,out u)||ProtocolName(u.Scheme)==""||u.Port<1||u.Host.Length==0)return;
    try{
     string title=u.Fragment.Length>1?Uri.UnescapeDataString(u.Fragment.Substring(1)).Trim():"";
     Region=Country(ref title);Flag=FlagFor(Region);
     Host=u.DnsSafeHost;Port=u.Port;
     Name=String.IsNullOrWhiteSpace(title)||title==u.Authority||title==Host?"Сервер № "+(i+1):title.Replace("\n"," ").Replace("\r"," ");
     var q=HttpUtility.ParseQueryString(u.Query);
-    Protocol="VLESS · "+(q["type"]??"tcp").ToUpperInvariant();
+    string proto=ProtocolName(u.Scheme);
+    Protocol=proto+" · "+(q["type"]??"tcp").ToUpperInvariant();
     FavoriteId=FavoriteKey(u);
     Detail=(q["type"]??"tcp").ToUpperInvariant()+"   ·   "+(q["security"]??"none").ToUpperInvariant();
+    if(u.Scheme!="vless"){
+     if(proto=="WireGuard"||proto=="AmneziaWG")Protocol=proto+" · UDP";
+     if(proto=="Hysteria2")Protocol=proto+" · QUIC";
+     if(proto=="Shadowsocks")Protocol=proto;
+     Detail=Protocol;
+    }
    }catch{Host="";}
   }
  }
@@ -65,7 +72,8 @@ partial class Gudini {
  static Node probingNode;
  static TextBlock last;
  static DispatcherTimer minute;
- static int selected=-1,revision;
+ static int selected=-1;
+ static volatile int revision;
  static bool refreshing,rendering,descending,testing;
  static string direct;
  static void InitServers(bool test){
@@ -73,6 +81,7 @@ partial class Gudini {
   rows=Find<ListBox>("Rows");search=Find<TextBox>("Search");last=Find<TextBlock>("Last");
   probe=Find<Button>("Probe");sort=Find<Button>("Sort");
   pingCurrent=Find<Button>("PingCurrent");
+  Find<Button>("PingSelector").Click+=(s,e)=>OpenPingMenu();
   pingCurrent.Click+=(s,e)=>MeasureCurrent(true);
   InitCardView();
   minute=new DispatcherTimer{Interval=TimeSpan.FromMinutes(1)};
@@ -90,11 +99,11 @@ partial class Gudini {
  }
  static void ReplaceRows(string single){
   probingNode=null;
-  revision++;minute.Stop();refreshing=false;direct=single;
+  revision++;minute.Stop();direct=single;
   all=single!=null?new List<Node>{new Node(single,0)}:links.Select((x,i)=>new Node(x,i)).ToList();
   search.Clear();RenderRows();
   UpdateReloadButton();
-  probe.IsEnabled=all.Count>0;
+  ShowPingActivity(false);
   last.Text=PingMode+"   ·   "+(prefs.AutoPing?"Автообновление раз в минуту":"Ручное обновление");
   if(!testing&&all.Count>0){
    if(prefs.AutoPing){
@@ -103,6 +112,30 @@ partial class Gudini {
     win.Dispatcher.BeginInvoke(new Action(()=>{if(stamp==revision&&prefs.AutoPing)Measure();}));
    }
   }
+ }
+ // Refreshing an existing subscription must not start or reschedule a ping.
+ static void RefreshSubscriptionRows(Profile profile,int index){
+  bool same=links.SequenceEqual(profile.list);
+  if(!same){
+   var delays=new Dictionary<string,int>(StringComparer.Ordinal);
+   foreach(var row in all){
+    if(row.Index>=links.Count||row.Delay==-2)continue;
+    delays[links[row.Index].Split('#')[0]]=row.Delay;
+   }
+   ResetMeasurements();
+   links=profile.list.ToList();
+   all=links.Select((link,i)=>{
+    int delay;
+    return new Node(link,i){Delay=delays.TryGetValue(link.Split('#')[0],out delay)?delay:-5};
+   }).ToList();
+  }
+  selected=index;
+  if(!running){
+   legacyHwid=profile.hwid;
+   bool was=loading;
+   try{loading=true;Changed();}finally{loading=was;}
+  }
+  RenderRows();Details();UpdateReloadButton();
  }
  static void RenderRows(){
   string term=search.Text.Trim();
@@ -121,70 +154,102 @@ partial class Gudini {
   Find<TextBlock>("Count").Text=list.Count==all.Count?list.Count.ToString():list.Count+" / "+all.Count;
   Find<System.Windows.Controls.Border>("Empty").Visibility=list.Count==0?Visibility.Visible:Visibility.Collapsed;
   Find<TextBlock>("EmptyTitle").Text=all.Count>0?"Ничего не найдено":"Добавьте серверы";
-  Find<TextBlock>("EmptyHint").Text=all.Count>0?"Попробуйте другое название или адрес.":"Откройте «Подписки» и добавьте ключ VLESS или ссылку на подписку.";
+  Find<TextBlock>("EmptyHint").Text=all.Count>0?"Попробуйте другое название или адрес.":"Откройте «Подписки» и добавьте ключ или ссылку на подписку.";
  }
  sealed class PingRoute {
   public readonly IPAddress Target;
   public readonly string Adapter;
   public PingRoute(IPAddress ip,string adapter){Target=ip;Adapter=adapter;}
  }
- static bool DirectPing {get{return session!=null&&session.UsesTun;}}
- static string PingMode {get{return DirectPing?"TCP напрямую":"ICMP";}}
- static void ResetMeasurements(){
-  revision++;probingNode=null;refreshing=false;probe.IsEnabled=all.Count>0;
-  last.Text=PingMode+"   ·   "+(prefs.AutoPing?"Автообновление раз в минуту":"Ручное обновление");
+ static readonly string[] PingNames={"TCP","VPN","VPN (полный)"};
+ static readonly string[] PingHelp={
+  "Время соединения с портом. Доступ через VPN не проверяется.",
+  "Время повторного HTTPS-запроса по открытому соединению через VPN.",
+  "Первый HTTPS-запрос через VPN с установкой соединения и TLS."};
+ static int Method {get{return prefs.PingMethod>=0&&prefs.PingMethod<PingNames.Length?prefs.PingMethod:1;}}
+ static string PingMode {get{return PingNames[Method];}}
+ static void UpdatePingSelector(){
+  var button=Find<Button>("PingSelector");
+  button.Content=PingMode+"   ▾";
+  button.ToolTip=PingHelp[Method];
+  pingCurrent.ToolTip="Обновить пинг · "+PingMode+"\n"+PingHelp[Method];
  }
- static async Task<int> DirectDelay(IPAddress address,int port,string adapter){
-  var net=NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(n=>n.Name==adapter&&n.Name!="Gudini"&&n.OperationalStatus==OperationalStatus.Up);
-  if(net==null)return -1;
-  bool v4=address.AddressFamily==AddressFamily.InterNetwork;
-  var props=net.GetIPProperties();
-  int index=v4?props.GetIPv4Properties().Index:props.GetIPv6Properties().Index;
-  if(index<=0)return -1;
-  using(var tcp=new TcpClient(address.AddressFamily)){
-   // IP_UNICAST_IF uses network byte order. IPV6_UNICAST_IF uses host byte order.
-   tcp.Client.SetSocketOption(v4?SocketOptionLevel.IP:SocketOptionLevel.IPv6,(SocketOptionName)31,v4?IPAddress.HostToNetworkOrder(index):index);
-   var clock=System.Diagnostics.Stopwatch.StartNew();
-   var connect=tcp.ConnectAsync(address,port);
-   if(await Task.WhenAny(connect,Task.Delay(prefs.LongTimeout?3000:1500)).ConfigureAwait(false)!=connect){
-    tcp.Close();
-    try{await connect.ConfigureAwait(false);}catch{}
-    return -1;
-   }
-   await connect.ConfigureAwait(false);
-   clock.Stop();
-   var local=((IPEndPoint)tcp.Client.LocalEndPoint).Address;
-   if(!props.UnicastAddresses.Any(a=>a.Address.Equals(local)))return -1;
-   return (int)Math.Ceiling(clock.Elapsed.TotalMilliseconds);
+ static void ChoosePing(int index){
+  if(index==Method)return;
+  prefs.PingMethod=index;
+  ResetMeasurements();HideRefreshNotice();UpdatePingSelector();
+  foreach(var node in all)node.Set(-2);
+  Details();RenderRows();SaveSettings();
+  minute.Stop();if(prefs.AutoPing&&all.Count>0&&!testing)minute.Start();
+  if(!PingPending&&!stopping)Measure(true);
+ }
+ static void OpenPingMenu(){
+  var button=Find<Button>("PingSelector");
+  var menu=new ContextMenu{PlacementTarget=button,Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom,
+   Template=(ControlTemplate)win.FindResource("ResolverPopup"),VerticalOffset=4,MinWidth=185,
+   FontFamily=win.FontFamily,FontSize=14,Background=button.Background,Foreground=ColorOf("#F6F4FF"),BorderBrush=ColorOf("#45356A")};
+  for(int i=0;i<PingNames.Length;i++){
+   int n=i;
+   var item=new MenuItem{Header=PingNames[n],ToolTip=PingHelp[n],IsChecked=Method==n,
+    Template=(ControlTemplate)win.FindResource("ResolverChoice"),Foreground=menu.Foreground,
+    Background=ColorOf("#45356A"),BorderBrush=ColorOf("#CBB3FF"),Cursor=System.Windows.Input.Cursors.Hand};
+   item.Click+=(o,e)=>ChoosePing(n);
+   menu.Items.Add(item);
+  }
+  menu.IsOpen=true;
+  if(testing){
+   menu.UpdateLayout();
+   Require(menu.Items.Count==3&&((MenuItem)menu.Items[Method]).IsChecked,"ping selector");
+   menu.IsOpen=false;
   }
  }
- static Task<int> MeasureNode(Node node){
-  var route=DirectPing?session.pingRoute:null;
-  if(stopping||DirectPing&&(route==null||session.status!=1))return Task.FromResult(-1);
-  bool current=node.Index==Math.Max(0,selected);
-  if(route!=null&&!current&&Net.Kill)return Task.FromResult(-1);
-  string host=node.Host;
-  return Task.Run(()=>Echo(host,route,node.Port,current));
+ static bool PingPending {get{return session!=null&&session.status!=1;}}
+ static Func<int> testPing;
+ static readonly SemaphoreSlim pingSlots=new SemaphoreSlim(4);
+ static int pingFinished;
+ static void UpdatePingProgress(){
+  var progress=Find<TextBlock>("PingProgress");
+  progress.Text=pingFinished+"/"+all.Count;
+  System.Windows.Automation.AutomationProperties.SetName(progress,"Проверено серверов "+pingFinished+" из "+all.Count);
  }
- static async Task<int> Echo(string host,PingRoute route=null,int port=0,bool current=false){
-  if(String.IsNullOrWhiteSpace(host))return -1;
+ static void ShowPingActivity(bool active){
+  refreshing=active;
+  probe.IsEnabled=!active&&all.Count>0;
+  probe.Visibility=active?Visibility.Hidden:Visibility.Visible;
+  Find<Border>("PingActivity").Visibility=active?Visibility.Visible:Visibility.Collapsed;
+  var spin=(System.Windows.Media.RotateTransform)Find<System.Windows.Shapes.Path>("PingSpinner").RenderTransform;
+  if(active){pingFinished=0;UpdatePingProgress();}
+  spin.BeginAnimation(System.Windows.Media.RotateTransform.AngleProperty,active&&SystemParameters.ClientAreaAnimation?
+   new System.Windows.Media.Animation.DoubleAnimation(0,360,TimeSpan.FromMilliseconds(850)){
+    RepeatBehavior=System.Windows.Media.Animation.RepeatBehavior.Forever
+   }:null);
+ }
+ static void ResetMeasurements(){
+  revision++;probingNode=null;ShowPingActivity(false);
+  last.Text=PingMode+"   ·   "+(prefs.AutoPing?"Автообновление раз в минуту":"Ручное обновление");
+ }
+ static async Task<int> MeasureNode(Node node,PingBatch batch){
+  if(testPing!=null)return testPing();
+  if(stopping||PingPending||!batch.Valid)return -1;
+  bool active=session!=null&&node.Index==Math.Max(0,selected);
+  var route=session!=null&&session.UsesTun?session.pingRoute:null;
+  if(!active&&session!=null&&session.UsesTun&&(Net.Kill||route==null||String.IsNullOrEmpty(route.Adapter)))return -3;
+  string raw=direct??links.ElementAtOrDefault(node.Index);
+  if(String.IsNullOrEmpty(raw))return -1;
+  int timeout=prefs.LongTimeout?8000:4000;
+  bool tcp=Method==0;
+  if(tcp&&(node.Protocol=="Hysteria2 · QUIC"||node.Protocol.EndsWith(" · UDP")))return -4;
+  if(tcp&&session!=null&&session.UsesTun&&(route==null||String.IsNullOrEmpty(route.Adapter)))return -3;
+  await pingSlots.WaitAsync();
   try{
-   IPAddress address;
-   if(route!=null&&current)address=route.Target;
-   else if(!IPAddress.TryParse(host,out address)){
-    var dns=Dns.GetHostAddressesAsync(host);
-    if(await Task.WhenAny(dns,Task.Delay(1200)).ConfigureAwait(false)!=dns)return -1;
-    address=(await dns.ConfigureAwait(false)).OrderBy(a=>a.AddressFamily==System.Net.Sockets.AddressFamily.InterNetwork?0:1).First();
-   }
-   if(route!=null)return await DirectDelay(address,port,route.Adapter).ConfigureAwait(false);
-   using(var ping=new Ping()){
-    var result=await ping.SendPingAsync(address,prefs.LongTimeout?3000:1500).ConfigureAwait(false);
-    return result.Status==IPStatus.Success?(int)result.RoundtripTime:-1;
-   }
-  }catch{return -1;}
+   if(!batch.Valid)return -1;
+   if(tcp)return await Task.Run(()=>batch.Tcp(node.Host,node.Port,route,active,timeout));
+   return await Task.Run(()=>batch.Run(raw,route==null?null:route.Adapter,active,timeout));
+  }catch(Exception e){Log("Пинг "+PingMode+" | "+e.GetType().Name);return -1;}
+  finally{pingSlots.Release();}
  }
  static async void MeasureCurrent(bool manual=false){
-  if(config==null||probingNode!=null||all.Count==0||stopping||DirectPing&&session.status!=1)return;
+  if(config==null||probingNode!=null||all.Count==0||stopping||PingPending)return;
   if(!manual&&prefs.PauseHidden&&!win.IsVisible)return;
   var node=all[Math.Max(0,selected)];
   if(manual)HideRefreshNotice();
@@ -192,11 +257,12 @@ partial class Gudini {
   node.ManualVersion++;
   Details();
   int stamp=revision;
-  var echo=MeasureNode(node);
-  await Task.Delay(250).ConfigureAwait(false);
-  int ms=await echo.ConfigureAwait(false);
-  if(win.Dispatcher.HasShutdownStarted)return;
-  try{await win.Dispatcher.InvokeAsync(()=>{
+  int ms;
+  using(var batch=new PingBatch()){
+   var echo=MeasureNode(node,batch);
+   await Task.Delay(250);
+   ms=await echo;
+  }
    if(closing||stamp!=revision||probingNode!=node)return;
    probingNode=null;
    node.Set(ms);
@@ -205,37 +271,45 @@ partial class Gudini {
    Details();
    if(prefs.Cards||!visibleOrderMatches())RenderRows();
    Log(ms<0?"Пинг выбранного сервера | нет ответа":"Пинг выбранного сервера | "+ms+" мс");
-  });}catch(TaskCanceledException){}
  }
- static async Task Worker(Queue<IGrouping<string,Node>> queue,int stamp){
-  while(revision==stamp&&queue.Count>0){
-   var group=queue.Dequeue();
-   var versions=group.ToDictionary(row=>row,row=>row.ManualVersion);
-   int ms=await MeasureNode(group.First());
-   if(stamp!=revision)return;
-   foreach(var row in group)if(row!=probingNode&&row.ManualVersion==versions[row])row.Set(ms);
+ static async Task Worker(Queue<Node> queue,PingBatch batch){
+  while(batch.Valid&&queue.Count>0){
+   var node=queue.Dequeue();
+   if(node==probingNode){pingFinished++;UpdatePingProgress();continue;}
+   int version=node.ManualVersion;
+   if(node.Index==Math.Max(0,selected)&&session!=null){node.Set(-2);Details();}
+   int ms=await MeasureNode(node,batch);
+   if(!batch.Valid)return;
+   pingFinished++;UpdatePingProgress();
+   if(node!=probingNode&&node.ManualVersion==version){
+    node.Set(ms);
+    if(node.Index==Math.Max(0,selected))Details();
+   }
   }
  }
  static async void Measure(bool manual=false){
-  if(refreshing||all.Count==0||testing||stopping||DirectPing&&session.status!=1)return;
+  if(refreshing||all.Count==0||testing||stopping||PingPending)return;
   if(!manual&&(!prefs.AutoPing||prefs.PauseHidden&&!win.IsVisible))return;
   int stamp=revision;
   if(manual)HideRefreshNotice();
-  refreshing=true;probe.IsEnabled=false;
+  ShowPingActivity(true);
   last.Text="Измеряем задержку…   ·   "+PingMode;
   try{
-   var q=new Queue<IGrouping<string,Node>>(all.GroupBy(x=>DirectPing?x.Host+"|"+x.Port+"|"+(x.Index==Math.Max(0,selected)):x.Host,StringComparer.OrdinalIgnoreCase));
-   var workers=Enumerable.Range(0,Math.Min(28,q.Count)).Select(i=>Worker(q,stamp)).ToArray();
-   await Task.WhenAll(workers);
+   var q=new Queue<Node>(all.OrderByDescending(n=>n.Index==Math.Max(0,selected)));
+   using(var batch=new PingBatch()){
+    var workers=Enumerable.Range(0,Math.Min(4,q.Count)).Select(i=>Worker(q,batch)).ToArray();
+    await Task.WhenAll(workers);
+   }
    if(stamp!=revision)return;
    Details();
    if(prefs.Cards||!visibleOrderMatches())RenderRows();
    last.Text=PingMode+"   ·   Обновлено в "+DateTime.Now.ToString("HH:mm:ss")+(prefs.AutoPing?"   ·   Каждую минуту":"");
    int replies=all.Count(x=>x.Delay>=0);
    if(manual&&replies>0)ShowRefreshNotice("Пинг обновлён");
-   Log("Пинг | ответили "+replies+" из "+all.Count);
+   if(replies==0)last.Text=PingMode+(Method==0?"   ·   Нет доступных TCP-портов":"   ·   Нет ответа от тестовых сайтов");
+   Log("Пинг | ответили "+replies+" из "+all.Count+" | "+PingMode);
   }catch(Exception e){Failure("Измерение пинга",e);if(stamp==revision)last.Text="Не удалось обновить пинг";}
-  finally{if(stamp==revision){refreshing=false;probe.IsEnabled=true;}}
+  finally{if(stamp==revision)ShowPingActivity(false);}
  }
  static int PingOrder(Node node){
   return node.Delay<0?int.MaxValue:(descending?-node.Delay:node.Delay);
@@ -267,6 +341,7 @@ partial class Gudini {
   try{
    probe.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
    WaitUi(()=>!refreshing&&noticeTimer.IsEnabled);
+   Require(pingFinished==all.Count&&probe.IsEnabled&&!refreshing,"ping progress completed");
    Require(Find<TextBlock>("RefreshNoticeText").Text=="Пинг обновлён","manual list ping notice");
   }finally{testing=true;minute.Stop();HideRefreshNotice();}
  }
@@ -291,8 +366,15 @@ partial class Gudini {
   search.Text="Токио";Require(rows.Items.Count==1&&selected==1,"search");
   search.Clear();RenderRows();
   Require(minute.Interval==TimeSpan.FromMinutes(1),"timer");
-  int echo=Task.Run(()=>Echo("127.0.0.1")).Result;
-  Require(echo>=0,"loopback ping");
+  PingBatch.Test();
+  ShowPingActivity(true);
+  var spinner=Find<System.Windows.Shapes.Path>("PingSpinner").RenderTransform;
+  Require(!probe.IsEnabled&&Find<TextBlock>("PingProgress").Text=="0/"+all.Count,"ping started");
+  if(SystemParameters.ClientAreaAnimation)WaitUi(()=>((System.Windows.Media.RotateTransform)spinner).Angle>20);
+  pingFinished=3;UpdatePingProgress();
+  win.UpdateLayout();RenderExample("ping-progress.png");
+  ResetMeasurements();
+  Require(probe.IsEnabled&&probe.Visibility==Visibility.Visible&&!spinner.HasAnimatedProperties&&Find<Border>("PingActivity").Visibility==Visibility.Collapsed,"ping cancelled");
   Details();
   last.Text="Пример списка   ·   Тестовые значения пинга";
  }

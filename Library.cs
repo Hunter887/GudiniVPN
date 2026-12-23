@@ -31,7 +31,7 @@ partial class Gudini {
    return u.IdnHost;
   }
   public string Status(){
-   if(list.Count==0)return "Ключ VLESS";
+   if(list.Count==0)return "Ключ "+ProtocolName((input??"").Split(':')[0]);
    string status="";
    if(expires>0&&expires<253402300800L){
     double days=(new DateTime(1970,1,1,0,0,0,DateTimeKind.Utc).AddSeconds(expires)-DateTime.UtcNow).TotalDays;
@@ -126,7 +126,7 @@ partial class Gudini {
  }
  static void Cards(){
   var panel=Find<StackPanel>("Cards");panel.Children.Clear();
-  if(library.items.Count==0)panel.Children.Add(new TextBlock{Text="Добавьте первую подписку или ключ VLESS",Foreground=ColorOf("#CFC3EC"),Margin=new Thickness(0,0,0,16)});
+  if(library.items.Count==0)panel.Children.Add(new TextBlock{Text="Добавьте подписку, ключ или файл конфигурации",Foreground=ColorOf("#CFC3EC"),Margin=new Thickness(0,0,0,16)});
   foreach(int i in Enumerable.Range(0,library.items.Count).OrderByDescending(n=>n==library.active)){
    var p=library.items[i];bool active=i==library.active;
    var border=new Border{BorderBrush=ColorOf(active?"#AD8AFF":"#322C48"),BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(16),Background=ColorOf(active?"#30234D":"#191726"),Margin=new Thickness(0,0,4,10),Padding=new Thickness(13,15,7,15)};
@@ -134,7 +134,7 @@ partial class Gudini {
    var actions=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center};
    DockPanel.SetDock(actions,Dock.Right);line.Children.Add(actions);
    actions.Children.Add(ActionButton("\uE70F","Изменить название или ссылку",()=>Edit(i)));
-   if(p.list.Count>0)actions.Children.Add(ActionButton("\uE72C","Обновить подписку",()=>Download(p.input,i,false,p.alias)));
+   if(p.list.Count>0&&p.input.StartsWith("https://",StringComparison.OrdinalIgnoreCase))actions.Children.Add(ActionButton("\uE72C","Обновить подписку",()=>Download(p.input,i,false,p.alias,i==library.active)));
    actions.Children.Add(ActionButton("\uE74D","Удалить",()=>RemoveProfile(i)));
    var main=new DockPanel{Cursor=System.Windows.Input.Cursors.Hand,Background=Brushes.Transparent,ToolTip=active?"К серверам":"Сделать активной"};
    main.MouseLeftButtonUp+=(s,e)=>SelectProfile(i);
@@ -188,6 +188,16 @@ partial class Gudini {
   string value=draft.Password.Trim(),alias=Find<TextBox>("Nickname").Text.Trim();
   if(value==""){draft.Focus();info.Text="Вставьте ссылку или ключ.";return;}
   if(alias.Contains("://")){info.Text="Введите название без ссылки.";return;}
+  if(!value.StartsWith("https://",StringComparison.OrdinalIgnoreCase)&&!value.StartsWith("local://")){
+   try{
+    var nodes=Decode(value);
+    if(nodes.Count>1){
+     var local=new Profile{input="local://"+Guid.NewGuid().ToString("N"),list=nodes,index=0,title="Импорт · "+nodes.Count+" серверов",alias=alias};
+     Put(local,editIndex,editIndex<0);return;
+    }
+    value=nodes[0];
+   }catch(FormatException e){info.Text=e.Message;return;}
+  }
   int exists=library.items.FindIndex(p=>p.input==value);
   if(exists>=0){
    if(editIndex<0){SelectProfile(exists);return;}
@@ -200,7 +210,7 @@ partial class Gudini {
   if(value.StartsWith("https://",StringComparison.OrdinalIgnoreCase)){Download(value,editIndex,editIndex<0,alias);return;}
   var oldStream=xstream;string host=xhost,id=xid,oldLabel=label;int port=xport;
   try{Parse(value);}
-  catch{info.Text="Проверьте ссылку VLESS и параметры транспорта.";return;}
+  catch{info.Text="Проверьте параметры сервера.";return;}
   finally{xstream=oldStream;xhost=host;xid=id;xport=port;label=oldLabel;}
   Put(new Profile{input=value,alias=alias},editIndex,editIndex<0);
  }
@@ -214,17 +224,17 @@ partial class Gudini {
  }
  static bool deferredProfile;
  static void UpdateReloadButton(){
-  bool available=savedUrl.Length>0&&links.Count>0;
+  bool available=savedUrl.StartsWith("https://",StringComparison.OrdinalIgnoreCase)&&links.Count>0;
   var button=Find<Button>("Reload");
   button.IsEnabled=available&&!busy&&!stopping;
-  button.ToolTip=available?"Обновить серверы и срок активной подписки":"Для отдельного ключа VLESS обновление недоступно";
+  button.ToolTip=available?"Обновить серверы и срок активной подписки без замера пинга":"Обновляются только HTTPS-подписки";
   Find<TextBlock>("ReloadText").Text=busy?"Загрузка…":"Обновить";
  }
  static void RefreshCurrent(){
   int i=library.active;
   if(i<0||busy||stopping)return;
   var p=library.items[i];
-  if(p.list.Count==0||p.input!=savedUrl)return;
+  if(p.list.Count==0||p.input!=savedUrl||!p.input.StartsWith("https://",StringComparison.OrdinalIgnoreCase))return;
   Download(p.input,i,false,p.alias,true);
  }
  static readonly DispatcherTimer noticeTimer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(3)};
@@ -272,22 +282,17 @@ partial class Gudini {
   int index=previous==null?-1:MatchServer(list,previous);
   if(index>=0&&CanLoadServer(list[index]))return index;
   index=list.FindIndex(CanLoadServer);
-  Require(index>=0,"Нет поддерживаемых серверов VLESS. Сохранённые профили не изменены.");
+  Require(index>=0,"Нет поддерживаемых серверов. Сохранённые профили не изменены.");
   return index;
  }
  static void ApplyRefresh(Profile p,int i,bool scheduled=false){
-  string filter=search.Text;
   var items=library.items.ToList();items[i]=p;
-  int current=running&&selected>=0?MatchServer(p.list,links[selected]):-1;
-  if(!Commit(items,i,!running))return;
-  if(running){
-   deferredProfile=true;
-   if(current>=0){
-    links=p.list.ToList();selected=current;ReplaceRows(null);Details();
-   }
-  }
-  search.Text=filter;
-  info.Text=running&&current<0?"Подписка обновлена. Текущий сервер удалён провайдером. Новый список появится после отключения.":"Подписка обновлена. "+p.Status();
+  int current=running&&selected>=0?MatchServer(p.list,links[selected]):p.index;
+  if(!Commit(items,i,false))return;
+  deferredProfile=running;
+  if(current>=0)RefreshSubscriptionRows(p,current);
+  if(running&&current<0)info.Text="Текущий сервер удалён провайдером. Новый список появится после отключения.";
+  else if(!scheduled)info.Text=String.Empty;
   Log("Активная подписка обновлена");
   if(!scheduled)ShowRefreshNotice("Подписки обновлены");
  }
@@ -326,6 +331,15 @@ partial class Gudini {
   statusClock.Tick+=(s,e)=>{ScheduleSubscriptions();if(!busy&&Find<Grid>("Manage").Visibility==Visibility.Visible)Cards();};
   statusClock.Start();
   draft=Find<PasswordBox>("Draft");
+  Find<Button>("ImportConfig").Click+=(s,e)=>{
+   var pick=new Microsoft.Win32.OpenFileDialog{Filter="Конфигурации|*.conf;*.txt;*.json;*.yaml;*.yml;*.ini|Все файлы|*.*"};
+   if(pick.ShowDialog(win)!=true)return;
+   try{
+    if(new FileInfo(pick.FileName).Length>1048576){info.Text="Файл больше 1 МБ.";return;}
+    draft.Password=File.ReadAllText(pick.FileName).Trim();
+    info.Text="Файл выбран. Нажмите «Добавить и сохранить».";
+   }catch(Exception){info.Text="Не удалось прочитать файл.";}
+  };
   draft.PasswordChanged+=(s,e)=>DraftChanged();
   draft.KeyDown+=(s,e)=>{if(e.Key==System.Windows.Input.Key.Enter)ApplyDraft();};
   Find<Button>("Subscriptions").Click+=(s,e)=>SetScreen(false,true);
