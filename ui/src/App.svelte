@@ -1,0 +1,585 @@
+<script lang="ts">
+  import { cubicOut } from 'svelte/easing';
+  import { fly } from 'svelte/transition';
+  import CommandPalette from './components/CommandPalette.svelte';
+  import CompactPane from './components/CompactPane.svelte';
+  import CosmosBackdrop from './components/CosmosBackdrop.svelte';
+  import FestiveOverlay from './components/FestiveOverlay.svelte';
+  import ProTabs from './components/ProTabs.svelte';
+  import QrModal from './components/QrModal.svelte';
+  import Titlebar from './components/Titlebar.svelte';
+  import { AssetUrlCache, api } from './lib/api';
+  import { resolveAccentHue } from './lib/format';
+  import type {
+    AppEntry,
+    AppSnapshot,
+    ClashFlow,
+    ClipboardCandidate,
+    CoreBinaryStatusDto,
+    ExitCheckReport,
+    LogEntry,
+    NetworkDiagnosis,
+    Preferences,
+    ProTab,
+    ProfileDto,
+    RepairReport,
+    ServerItemDto,
+    ServiceProbeResult,
+    SmartPreset,
+  } from './lib/types';
+
+  const fallbackSnapshot: AppSnapshot = {
+    version: '2.0.0',
+    status: 'disconnected',
+    mode: 'TUN',
+    active_server_name: null,
+    active_country_code: null,
+    active_accent_hue: null,
+    active_accent_hex: null,
+    active_latency_ms: null,
+    connected_since_ms: null,
+    down_total_bytes: 0,
+    up_total_bytes: 0,
+    speed_history: [],
+    to_tray: true,
+    service_available: false,
+    is_elevated: false,
+    status_message: null,
+  };
+
+  const assetCache = new AssetUrlCache();
+
+  let snapshot = $state<AppSnapshot>(fallbackSnapshot);
+  let prefs = $state<Preferences | null>(null);
+  let profiles = $state<ProfileDto[]>([]);
+  let servers = $state<ServerItemDto[]>([]);
+  let apps = $state<AppEntry[]>([]);
+  let flows = $state<ClashFlow[]>([]);
+  let logs = $state<LogEntry[]>([]);
+  let diagnosis = $state<NetworkDiagnosis | null>(null);
+  let lastRepair = $state<RepairReport | null>(null);
+  let servicePulse = $state<ServiceProbeResult[]>([]);
+  let probingServices = $state(false);
+  let exitReport = $state<ExitCheckReport | null>(null);
+  let checkingExit = $state(false);
+  let coreBinaries = $state<CoreBinaryStatusDto[]>([]);
+  let pingMethod = $state<string | null>(null);
+  let pingWarning = $state<string | null>(null);
+  let feedbackToast = $state<string | null>(null);
+  let feedbackTimer: ReturnType<typeof setTimeout> | null = null;
+  let clipboardCandidate = $state<ClipboardCandidate | null>(null);
+  let dismissedClipboardRaw = $state<string | null>(null);
+  let importingClipboard = $state(false);
+
+  let proMode = $state(false);
+  let activeTab = $state<ProTab>('servers');
+  let paletteOpen = $state(false);
+  let qrModal = $state<{ title: string; payload: string } | null>(null);
+  let busy = $state(false);
+  let pinging = $state(false);
+  let nowMs = $state(Date.now());
+
+  let accentHue = $derived(resolveAccentHue(prefs?.Accent ?? 'lavender', snapshot));
+  let animate = $derived(prefs?.Animate ?? true);
+  let rootThemeClass = $derived(
+    prefs?.Light ? 'theme-light' : prefs?.Black ? 'theme-oled' : '',
+  );
+  let stateClass = $derived(
+    snapshot.status === 'connected'
+      ? 'is-connected'
+      : snapshot.status === 'connecting' || snapshot.status === 'reconnecting'
+        ? 'is-connecting'
+        : '',
+  );
+  let animateClass = $derived(prefs && !prefs.Animate ? 'no-animate' : '');
+
+  let activeServerLatency = $derived(
+    servers.find((s) => s.active)?.latency_ms ?? snapshot.active_latency_ms ?? null,
+  );
+
+  $effect(() => {
+    document.documentElement.style.setProperty('--accent-hue', String(accentHue));
+  });
+
+  function handleGlobalKeydown(e: KeyboardEvent) {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      if (prefs && !prefs.Hotkeys) return;
+      e.preventDefault();
+      paletteOpen = !paletteOpen;
+    }
+  }
+
+  async function refreshCatalog() {
+    try {
+      const [p, s, snap] = await Promise.all([
+        api.getProfiles(),
+        api.getServers(),
+        api.getSnapshot(),
+      ]);
+      profiles = p;
+      servers = s;
+      snapshot = snap;
+    } catch {
+      // ignore
+    }
+  }
+
+  function notify(msg: string) {
+    feedbackToast = msg;
+    if (feedbackTimer) clearTimeout(feedbackTimer);
+    feedbackTimer = setTimeout(() => {
+      feedbackToast = null;
+    }, 2200);
+  }
+
+  async function setWindowModeExplicit(nextPro: boolean) {
+    if (proMode === nextPro) return;
+    proMode = nextPro;
+    await api.setWindowMode(nextPro);
+  }
+
+  async function toggleProMode(targetTab?: ProTab) {
+    if (targetTab) {
+      activeTab = targetTab;
+      if (!proMode) {
+        proMode = true;
+        await api.setWindowMode(true);
+      }
+      return;
+    }
+    await setWindowModeExplicit(!proMode);
+  }
+
+  async function handleToggleConnection() {
+    if (busy) return;
+    busy = true;
+    try {
+      if (snapshot.status === 'connected' || snapshot.status === 'connecting') {
+        await api.disconnect();
+      } else {
+        await api.connect();
+      }
+    } catch (err) {
+      snapshot = {
+        ...snapshot,
+        status: 'error',
+        status_message: err instanceof Error ? err.message : String(err),
+      };
+    } finally {
+      try {
+        snapshot = await api.getSnapshot();
+      } catch {
+        // ignore
+      }
+      busy = false;
+    }
+  }
+
+  async function handleSetMode(mode: 'tun' | 'proxy' | 'local') {
+    try {
+      await api.setNetworkMode(mode);
+      snapshot = await api.getSnapshot();
+    } catch {
+      // ignore
+    }
+  }
+
+  async function handleImport(input: string, alias?: string) {
+    const trimmed = input.trim();
+    dismissedClipboardRaw = trimmed;
+    clipboardCandidate = null;
+    await api.importSubscription(trimmed, alias);
+    await refreshCatalog();
+  }
+
+  async function handleImportFromClipboard() {
+    if (!clipboardCandidate || importingClipboard) return;
+    importingClipboard = true;
+    const raw = clipboardCandidate.raw;
+    try {
+      await handleImport(raw);
+    } catch (err) {
+      snapshot = {
+        ...snapshot,
+        status: 'error',
+        status_message: err instanceof Error ? err.message : String(err),
+      };
+    } finally {
+      importingClipboard = false;
+    }
+  }
+
+  async function handleSelectProfile(index: number) {
+    await api.selectProfile(index);
+    await refreshCatalog();
+  }
+
+  async function handleSelectServer(index: number) {
+    await api.selectServer(index);
+    await refreshCatalog();
+    const s = servers.find((x) => x.index === index);
+    if (s) notify(`Выбран ${s.name}`);
+  }
+
+  async function handleToggleFavorite(index: number) {
+    try {
+      const nowFav = await api.toggleFavorite(index);
+      servers = servers.map((s) => (s.index === index ? { ...s, favorite: nowFav } : s));
+    } catch {
+      // ignore
+    }
+  }
+
+  async function handleRefreshProfile(index: number) {
+    await api.refreshProfile(index);
+    await refreshCatalog();
+  }
+
+  async function handleRenameProfile(index: number, alias: string) {
+    await api.renameProfile(index, alias);
+    await refreshCatalog();
+  }
+
+  async function handleDeleteProfile(index: number) {
+    await api.deleteProfile(index);
+    await refreshCatalog();
+  }
+
+  async function handlePingAll() {
+    pinging = true;
+    try {
+      const batch = await api.pingAllServers();
+      pingMethod = batch.method;
+      pingWarning = batch.warning;
+      const map = new Map(batch.results.map((r) => [r.index, r]));
+      servers = servers.map((s) => {
+        const res = map.get(s.index);
+        return res ? { ...s, latency_ms: res.latency_ms, udp_only: res.udp_only } : s;
+      });
+      snapshot = await api.getSnapshot();
+    } finally {
+      pinging = false;
+    }
+  }
+
+  async function handleApplyPreset(preset: SmartPreset, selectedApps: string[]) {
+    await api.applySmartPreset(preset, selectedApps);
+    prefs = await api.getSettings();
+  }
+
+  async function handleUpsertRule(kind: string, target: string, action: string, title?: string) {
+    prefs = await api.upsertRouteRule(kind, target, action, title);
+  }
+
+  async function handleRemoveRule(kind: string, target: string) {
+    prefs = await api.removeRouteRule(kind, target);
+  }
+
+  async function handleSelectRouteProfile(index: number) {
+    prefs = await api.selectRouteProfile(index);
+  }
+
+  async function handlePickExe() {
+    const picked = await api.pickExeFile();
+    if (!picked) return;
+    if (!apps.some((a) => a.path_hash === picked.path_hash)) {
+      apps = [picked, ...apps];
+    }
+    await handleUpsertRule('app', picked.file_name, 'direct', picked.name);
+  }
+
+  async function handleUpdatePrefs(next: Preferences) {
+    prefs = next;
+    try {
+      await api.saveSettings(next);
+      snapshot = await api.getSnapshot();
+    } catch {
+      // ignore
+    }
+  }
+
+  async function handleRefreshApps() {
+    apps = await api.listRunningApps();
+  }
+
+  async function handleRefreshConnections() {
+    flows = await api.getConnections();
+  }
+
+  async function handleProbeServices() {
+    probingServices = true;
+    try {
+      servicePulse = await api.probeServices();
+    } finally {
+      probingServices = false;
+    }
+  }
+
+  async function handleRefreshLogs() {
+    logs = await api.getLogs();
+  }
+
+  async function handleDiagnose() {
+    diagnosis = await api.diagnoseNetwork();
+  }
+
+  async function handleCheckExitIp() {
+    checkingExit = true;
+    try {
+      exitReport = await api.checkExitIp();
+    } finally {
+      checkingExit = false;
+    }
+  }
+
+  async function handleRefreshCores() {
+    coreBinaries = await api.getCoreBinariesStatus();
+    const ready = coreBinaries.filter((c) => c.status === 'valid').length;
+    notify(`Ядра: найдено ${ready} из ${coreBinaries.length}`);
+  }
+
+  async function handleOpenCoreFolder() {
+    try {
+      await api.openCoreFolder();
+      notify('Открыта папка core/');
+    } catch {
+      notify('Не удалось открыть core/');
+    }
+  }
+
+  async function handleRepair() {
+    lastRepair = await api.repairNetwork();
+    await handleDiagnose();
+    snapshot = await api.getSnapshot();
+    notify('Сеть сброшена');
+  }
+
+  async function handleImportBackup(): Promise<string | null> {
+    const res = await api.importBackupGudini();
+    if (res) {
+      prefs = await api.getSettings();
+      await refreshCatalog();
+    }
+    return res;
+  }
+
+  $effect(() => {
+    let alive = true;
+    let unlistenTelemetry: (() => void) | undefined;
+    let unlistenClipboard: (() => void) | undefined;
+
+    (async () => {
+      try {
+        const [snap, loadedPrefs, p, s] = await Promise.all([
+          api.getSnapshot(),
+          api.getSettings(),
+          api.getProfiles(),
+          api.getServers(),
+        ]);
+        if (!alive) return;
+        snapshot = snap;
+        prefs = loadedPrefs;
+        profiles = p;
+        servers = s;
+        const initialClip = await api.checkClipboard();
+        clipboardCandidate =
+          initialClip && initialClip.raw !== dismissedClipboardRaw ? initialClip : null;
+      } catch {
+        // ignore
+      }
+      if (!alive) return;
+      unlistenTelemetry = await api.onTelemetryTick((next) => {
+        snapshot = next;
+      });
+      unlistenClipboard = await api.onClipboardCandidate((candidate) => {
+        if (candidate.raw !== dismissedClipboardRaw) {
+          clipboardCandidate = candidate;
+        }
+      });
+    })();
+
+    const ticker = setInterval(() => {
+      nowMs = Date.now();
+    }, 1000);
+
+    return () => {
+      alive = false;
+      clearInterval(ticker);
+      unlistenTelemetry?.();
+      unlistenClipboard?.();
+      assetCache.revokeAll();
+    };
+  });
+
+  $effect(() => {
+    if (!proMode) return;
+    if (activeTab === 'routing' && apps.length === 0) void handleRefreshApps();
+    if (activeTab === 'connections') void handleRefreshConnections();
+    if (activeTab === 'system') {
+      void handleRefreshLogs();
+      void handleDiagnose();
+      void api.getCoreBinariesStatus().then((list) => (coreBinaries = list));
+    }
+  });
+</script>
+
+<svelte:window onkeydown={handleGlobalKeydown} />
+
+<div
+  class="gudini-root relative flex h-full flex-col overflow-hidden rounded-[8px] {rootThemeClass} {stateClass} {animateClass}"
+  style:--accent-hue={accentHue}
+  style:background-color="var(--surface-bg)"
+>
+  <CosmosBackdrop
+    {accentHue}
+    status={snapshot.status}
+    {animate}
+    isLight={Boolean(prefs?.Light && !prefs?.Black)}
+    isOled={Boolean(prefs?.Black && !prefs?.Light)}
+    {proMode}
+  />
+  <FestiveOverlay enabled={prefs?.Art ?? false} {animate} isLight={Boolean(prefs?.Light && !prefs?.Black)} />
+
+  <Titlebar
+    status={snapshot.status}
+    {proMode}
+    onSetMode={(nextPro) => void setWindowModeExplicit(nextPro)}
+    onOpenPalette={() => (paletteOpen = true)}
+    onMinimize={() => void api.minimizeWindow()}
+    onClose={() => void api.closeWindowToTray()}
+  />
+
+  <div class="relative z-10 flex min-h-0 flex-1 overflow-hidden">
+    <div class={proMode ? 'w-[350px] shrink-0' : 'w-full'}>
+      <CompactPane
+        {snapshot}
+        {prefs}
+        {servers}
+        {assetCache}
+        {accentHue}
+        {activeServerLatency}
+        {pingMethod}
+        {nowMs}
+        {busy}
+        {proMode}
+        {clipboardCandidate}
+        {importingClipboard}
+        onToggleConnection={() => void handleToggleConnection()}
+        onSetMode={(m) => void handleSetMode(m)}
+        onSelectServer={(i) => void handleSelectServer(i)}
+        onOpenServers={() => void toggleProMode('servers')}
+        onInstallService={() => void api.installServiceElevated()}
+        onImportClipboard={() => void handleImportFromClipboard()}
+        onDismissClipboard={() => {
+          dismissedClipboardRaw = clipboardCandidate?.raw ?? dismissedClipboardRaw;
+          clipboardCandidate = null;
+        }}
+      />
+    </div>
+
+    {#if proMode}
+      <div
+        in:fly={{ x: 18, duration: animate ? 240 : 0, easing: cubicOut }}
+        class="flex min-w-0 flex-1"
+      >
+        <ProTabs
+          {activeTab}
+          onSelectTab={(t) => (activeTab = t)}
+          {profiles}
+          {servers}
+          {apps}
+          {flows}
+          {logs}
+          {diagnosis}
+          {lastRepair}
+          {servicePulse}
+          {probingServices}
+          {exitReport}
+          {checkingExit}
+          {coreBinaries}
+          {pingMethod}
+          {pingWarning}
+          {prefs}
+          {assetCache}
+          {animate}
+          {pinging}
+          onSelectProfile={(i) => void handleSelectProfile(i)}
+          onSelectServer={(i) => void handleSelectServer(i)}
+          onToggleFavorite={(i) => void handleToggleFavorite(i)}
+          onRefreshProfile={handleRefreshProfile}
+          onRenameProfile={handleRenameProfile}
+          onDeleteProfile={handleDeleteProfile}
+          onImportInput={handleImport}
+          onShowQr={(title, payload) => (qrModal = { title, payload })}
+          onPingAll={() => void handlePingAll()}
+          onApplyPreset={(p, list) => void handleApplyPreset(p, list)}
+          onRefreshApps={() => void handleRefreshApps()}
+          onPickExe={handlePickExe}
+          onUpsertRule={handleUpsertRule}
+          onRemoveRule={handleRemoveRule}
+          onSelectRouteProfile={handleSelectRouteProfile}
+          onRefreshConnections={() => void handleRefreshConnections()}
+          onProbeServices={() => void handleProbeServices()}
+          onRefreshLogs={() => void handleRefreshLogs()}
+          onRefreshCores={() => void handleRefreshCores()}
+          onOpenCoreFolder={() => void handleOpenCoreFolder()}
+          onDiagnose={() => void handleDiagnose()}
+          onCheckExitIp={() => void handleCheckExitIp()}
+          onRepair={() => void handleRepair()}
+          onExportBackup={() => api.exportBackupGudini()}
+          onImportBackup={handleImportBackup}
+          onCopyTerminalProxy={(sh) => {
+            void api.copyTerminalProxy(sh);
+            notify(`Прокси для ${sh} скопирован`);
+          }}
+          onNotify={notify}
+          onUpdatePrefs={(next) => void handleUpdatePrefs(next)}
+        />
+      </div>
+    {/if}
+  </div>
+
+  {#if paletteOpen}
+    <CommandPalette
+      {servers}
+      {animate}
+      onClose={() => (paletteOpen = false)}
+      onSelectServer={(i) => void handleSelectServer(i)}
+      onSetMode={(m) => void handleSetMode(m)}
+      onSetAccent={(accentId) => {
+        if (prefs) void handleUpdatePrefs({ ...prefs, Accent: accentId });
+      }}
+      onToggleOled={() => {
+        if (prefs) void handleUpdatePrefs({ ...prefs, Black: !prefs.Black, Light: false });
+      }}
+      onToggleFestive={() => {
+        if (prefs) void handleUpdatePrefs({ ...prefs, Art: !prefs.Art });
+      }}
+      onPingAll={() => void handlePingAll()}
+      onCopyProxy={(sh) => {
+        void api.copyTerminalProxy(sh);
+        notify(`Прокси для ${sh} скопирован`);
+      }}
+    />
+  {/if}
+
+  {#if qrModal}
+    <QrModal
+      title={qrModal.title}
+      payload={qrModal.payload}
+      {animate}
+      onClose={() => (qrModal = null)}
+    />
+  {/if}
+
+  <!-- Единый невесомый мини-тост обратной связи (2.2s) -->
+  {#if feedbackToast}
+    <div
+      transition:fly={{ y: 12, duration: animate ? 200 : 0, easing: cubicOut }}
+      class="floating-dock pointer-events-none absolute right-5 bottom-4 z-50 flex items-center gap-2 rounded-full px-3.5 py-1.5 text-[11.5px] font-medium text-[var(--text-primary)]"
+    >
+      <span style:color="var(--accent-strong)">✓</span>
+      <span>{feedbackToast}</span>
+    </div>
+  {/if}
+</div>

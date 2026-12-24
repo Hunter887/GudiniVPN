@@ -1,63 +1,31 @@
-# Public source tree. Review each new file before adding it here.
-/*
-!/.gitignore
-!/README.md
-!/README.txt
-!/build-update.ps1
-!/release.ps1
-!/Main.xaml
-!/Gudini.ico
-!/App.cs
-!/AutoNetwork.cs
-!/AppPicker.cs
-!/RuleDialog.cs
-!/Protocols.cs
-!/ImportNodes.cs
-!/Appearance.cs
-!/Behavior.cs
-!/Diagnostics.cs
-!/Extensions.cs
-!/Library.cs
-!/Misc.cs
-!/Network.cs
-!/Profiles.cs
-!/Rules.cs
-!/ServerCards.cs
-!/Servers.cs
-!/VpnPing.cs
-!/Settings.cs
-!/Tray.cs
-!/Tunnel.cs
-!/Updates.cs
-!/UpdateWorker.cs
+# Rust / Cargo
+/target/
+**/target/
 
-!/packaging/
-/packaging/*
-!/packaging/Gudini.iss
-!/core/
-/core/*
-!/core/LICENSE
-!/core/LICENSE-Xray.txt
-!/core/LICENSE-mihomo.txt
-!/core/LICENSE-YamlDotNet.txt
-!/core/LICENSE-flags.txt
-!/core/LICENSE-Manrope.txt
-!/core/fonts/
-/core/fonts/*
-!/core/fonts/Manrope-400.ttf
-!/core/fonts/Manrope-600.ttf
-!/core/fonts/Manrope-700.ttf
-!/core/fonts/Manrope-800.ttf
+# Node / Frontend
+/ui/node_modules/
+/ui/dist/
+**/node_modules/
+
+# Tauri generated files
+/crates/gudini-app/gen/
 
 # Local builds, tools, diagnostics and portable installations
+.agents/
 build/
 dist/
 release/
-node_modules/
+preview-sandbox/
+packaging/payload/
+packaging/portable-*/
 bin/
 obj/
 Data/
 logs/
+core/*.exe
+core/*.dll
+core/*.zip
+core/manifest.json
 *.exe
 *.dll
 *.zip
@@ -66,20 +34,16 @@ logs/
 *.tmp
 *.dmp
 *.gudini
-*.bin
-*.png
 
-# Credentials, profiles, certificates, settings and exports
+# User data, credentials, certificates, settings and exports
+profile.bin
+subscriptions.bin
+settings.json
+traffic.json
+proxy_guard.json
 .env
 .env.*
 *.env
-*.json
-*.yaml
-*.yml
-*.toml
-*.ini
-*.conf
-*.config
 *.ovpn
 *.pem
 *.key
@@ -91,7 +55,4 @@ logs/
 *.jks
 *.snk
 *.ppk
-
-# Embedded flags and a public settings template only
-!/flags.bin
-!/config.example.json
+*.png
