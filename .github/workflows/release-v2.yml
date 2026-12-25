@@ -15,15 +15,6 @@ on:
 permissions:
   contents: write
 
-env:
-  SING_BOX_VERSION: '1.14.11'
-  SING_BOX_SHA256: '221a7ecb4e3caa723f77976ed4e085d625f54d776d1425492aeef4a90cb814d6'
-  XRAY_VERSION: '26.12.22'
-  XRAY_SHA256: 'ae822a90c80378365c4656b6606b3f226d36aa7cd4c1255c37fb8f031fcab3eb'
-  MIHOMO_VERSION: '1.19.36'
-  MIHOMO_SHA256: 'b52a72e207ada0074425e75e7bdf8c0cfdf30d5db507a6d9bc52acd7efa1a74b'
-  # TODO: при необходимости задать переменные репозитория vars.LIBCRONET_URL и vars.LIBCRONET_SHA256
-
 jobs:
   release-windows:
     runs-on: windows-latest
@@ -36,14 +27,12 @@ jobs:
 
       - name: Resolve release version
         id: meta
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
         run: |
-          if ("${{ github.event_name }}" -eq "workflow_dispatch" -and "${{ inputs.version }}") {
-            $ver = "${{ inputs.version }}".TrimStart('v')
-          } elseif ("${{ github.ref }}".StartsWith("refs/tags/v")) {
-            $ver = "${{ github.ref_name }}".TrimStart('v')
-          } else {
-            $ver = "2.0.0"
-          }
+          $ver = (Get-Content crates/gudini-app/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $requested = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { $env:REQUESTED_VERSION }
+          if ($ver -notmatch '^\d+\.\d+\.\d+$' -or ($requested -and $requested.TrimStart('v') -ne $ver)) { throw "Expected v$ver" }
           "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           Write-Host "Release version: $ver"
 
@@ -65,122 +54,63 @@ jobs:
       - name: Install, check, and build UI
         run: |
           npm --prefix ui ci
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm --prefix ui run check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm --prefix ui run build
 
       - name: Run tests and clippy
         run: |
-          cargo test --workspace
-          cargo clippy --workspace -- -D warnings
+          cargo test --workspace --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo clippy --workspace --locked -- -D warnings
 
       - name: Build release binaries
-        run: cargo build --release --workspace
+        run: cargo build --release --workspace --locked
 
       - name: Download and verify core binaries
-        env:
-          LIBCRONET_URL: ${{ vars.LIBCRONET_URL }}
-          LIBCRONET_SHA256: ${{ vars.LIBCRONET_SHA256 }}
         run: |
-          $ErrorActionPreference = 'Stop'
-          $coreDir = Join-Path $PWD 'core'
-          $tmpDir = Join-Path $env:RUNNER_TEMP 'gudini-cores'
-          New-Item -ItemType Directory -Force -Path $coreDir, $tmpDir | Out-Null
-
-          function Download-And-Verify {
-            param(
-              [string]$Url,
-              [string]$OutFile,
-              [string]$ExpectedSha256
-            )
-            Invoke-WebRequest -Uri $Url -OutFile $OutFile -UseBasicParsing
-            $actual = (Get-FileHash -LiteralPath $OutFile -Algorithm SHA256).Hash.ToLowerInvariant()
-            if ($ExpectedSha256) {
-              $expected = $ExpectedSha256.Trim().ToLowerInvariant()
-              if ($actual -ne $expected) {
-                throw "SHA-256 mismatch for $OutFile (expected $expected, actual $actual)"
-              }
-            } else {
-              Write-Warning "No pinned SHA-256 provided for $Url (computed: $actual). Pin it in workflow env before production release."
+          $pins = Get-Content packaging/core-manifest.json -Raw | ConvertFrom-Json
+          $hashes = @{
+            'sing-box'='8cccfc8e6c8f1fe5c52095f62140b86c0b507a94b94010db4281b7dec7c27405'
+            'xray'='911102b2e68f91e38c44a54081657c25c586a1f4119a809b68e24c2e382a369d'
+            'mihomo'='db4f54de11ebc2e8dcfeb1fe5bee722a4cdcafe66c5f79fc652a55ad98911609'
+          }
+          foreach ($kind in $hashes.Keys) {
+            $dir = Join-Path $env:RUNNER_TEMP "gudini-$kind"
+            $url = ($pins | Where-Object kind -eq $kind).download_url
+            Invoke-WebRequest -Uri $url -OutFile "$dir.zip" -MaximumRetryCount 3
+            if ((Get-FileHash "$dir.zip").Hash -ne $hashes[$kind]) { throw "Invalid archive: $kind" }
+            Expand-Archive -LiteralPath "$dir.zip" -DestinationPath $dir
+            $filter = if ($kind -eq 'mihomo') { '*.exe' } else { "$kind.exe" }
+            $exe = @(Get-ChildItem -LiteralPath $dir -Filter $filter -File -Recurse)
+            if ($exe.Count -ne 1) { throw "Missing or ambiguous executable: $kind" }
+            Copy-Item -LiteralPath $exe[0].FullName -Destination "core/$kind.exe" -Force
+            if ($kind -eq 'sing-box') {
+              Copy-Item -LiteralPath (Join-Path $exe[0].DirectoryName 'libcronet.dll') -Destination core/ -Force
             }
-            return $actual
           }
-
-          $manifest = New-Object System.Collections.Generic.List[object]
-
-          # sing-box
-          $sbUrl = "https://github.com/SagerNet/sing-box/releases/download/v$($env:SING_BOX_VERSION)/sing-box-$($env:SING_BOX_VERSION)-windows-amd64.zip"
-          $sbZip = Join-Path $tmpDir 'sing-box.zip'
-          $null = Download-And-Verify -Url $sbUrl -OutFile $sbZip -ExpectedSha256 ''
-          Expand-Archive -LiteralPath $sbZip -DestinationPath (Join-Path $tmpDir 'sb') -Force
-          $sbExe = Get-ChildItem -Path (Join-Path $tmpDir 'sb') -Filter 'sing-box.exe' -Recurse | Select-Object -First 1
-          if (-not $sbExe) { throw 'sing-box.exe not found in archive' }
-          Copy-Item -LiteralPath $sbExe.FullName -Destination (Join-Path $coreDir 'sing-box.exe') -Force
-          $sbHash = (Get-FileHash -LiteralPath (Join-Path $coreDir 'sing-box.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($env:SING_BOX_SHA256 -and $sbHash -ne $env:SING_BOX_SHA256.Trim().ToLowerInvariant()) {
-            throw "sing-box.exe SHA-256 mismatch: $sbHash"
+          if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
           }
-          $manifest.Add([ordered]@{
-            kind = 'sing-box'
-            version = $env:SING_BOX_VERSION
-            sha256 = $sbHash
-            download_url = $sbUrl
-          })
-
-          # Xray-core
-          $xrayUrl = "https://github.com/XTLS/Xray-core/releases/download/v$($env:XRAY_VERSION)/Xray-windows-64.zip"
-          $xrayZip = Join-Path $tmpDir 'xray.zip'
-          $null = Download-And-Verify -Url $xrayUrl -OutFile $xrayZip -ExpectedSha256 ''
-          Expand-Archive -LiteralPath $xrayZip -DestinationPath (Join-Path $tmpDir 'xray') -Force
-          $xrayExe = Get-ChildItem -Path (Join-Path $tmpDir 'xray') -Filter 'xray.exe' -Recurse | Select-Object -First 1
-          if (-not $xrayExe) { throw 'xray.exe not found in archive' }
-          Copy-Item -LiteralPath $xrayExe.FullName -Destination (Join-Path $coreDir 'xray.exe') -Force
-          $xrayHash = (Get-FileHash -LiteralPath (Join-Path $coreDir 'xray.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($env:XRAY_SHA256 -and $xrayHash -ne $env:XRAY_SHA256.Trim().ToLowerInvariant()) {
-            throw "xray.exe SHA-256 mismatch: $xrayHash"
-          }
-          $manifest.Add([ordered]@{
-            kind = 'xray'
-            version = $env:XRAY_VERSION
-            sha256 = $xrayHash
-            download_url = $xrayUrl
-          })
-
-          # mihomo
-          $mihomoUrl = "https://github.com/MetaCubeX/mihomo/releases/download/v$($env:MIHOMO_VERSION)/mihomo-windows-amd64-compatible-v$($env:MIHOMO_VERSION).zip"
-          $mihomoZip = Join-Path $tmpDir 'mihomo.zip'
-          $null = Download-And-Verify -Url $mihomoUrl -OutFile $mihomoZip -ExpectedSha256 ''
-          Expand-Archive -LiteralPath $mihomoZip -DestinationPath (Join-Path $tmpDir 'mihomo') -Force
-          $mihomoExe = Get-ChildItem -Path (Join-Path $tmpDir 'mihomo') -Filter '*.exe' -Recurse | Select-Object -First 1
-          if (-not $mihomoExe) { throw 'mihomo.exe not found in archive' }
-          Copy-Item -LiteralPath $mihomoExe.FullName -Destination (Join-Path $coreDir 'mihomo.exe') -Force
-          $mihomoHash = (Get-FileHash -LiteralPath (Join-Path $coreDir 'mihomo.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($env:MIHOMO_SHA256 -and $mihomoHash -ne $env:MIHOMO_SHA256.Trim().ToLowerInvariant()) {
-            throw "mihomo.exe SHA-256 mismatch: $mihomoHash"
-          }
-          $manifest.Add([ordered]@{
-            kind = 'mihomo'
-            version = $env:MIHOMO_VERSION
-            sha256 = $mihomoHash
-            download_url = $mihomoUrl
-          })
-
-          # Optional libcronet.dll
-          if ($env:LIBCRONET_URL) {
-            $cronetDest = Join-Path $coreDir 'libcronet.dll'
-            $cronetHash = Download-And-Verify -Url $env:LIBCRONET_URL -OutFile $cronetDest -ExpectedSha256 $env:LIBCRONET_SHA256
-            $manifest.Add([ordered]@{
-              kind = 'lib-cronet'
-              version = $env:SING_BOX_VERSION
-              sha256 = $cronetHash
-              download_url = $env:LIBCRONET_URL
-            })
-          }
-
-          $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-          [System.IO.File]::WriteAllText((Join-Path $coreDir 'manifest.json'), ($manifest | ConvertTo-Json -Depth 4), $utf8NoBom)
 
       - name: Package Portable ZIP and Inno Setup installer
         run: ./release.ps1 -Version "${{ steps.meta.outputs.version }}" -SkipBuild
+
+      - name: Verify installation on hosted Windows runner
+        if: runner.environment == 'github-hosted'
+        timeout-minutes: 3
+        run: |
+          $setup = 'release/Gudini-${{ steps.meta.outputs.version }}-Windows-x64/setup.exe'
+          $install = Start-Process -FilePath $setup -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru -Wait -WindowStyle Hidden
+          if ($install.ExitCode) { throw "setup failed: $($install.ExitCode)" }
+          $service = Get-Service GudiniVpnService
+          $service.WaitForStatus('Running', [TimeSpan]::FromSeconds(30))
+          foreach ($file in 'sing-box.exe','mihomo.exe','xray.exe','libcronet.dll','manifest.json') {
+            if (!(Test-Path "$env:ProgramFiles\Gudini\core\$file")) { throw "Missing $file" }
+          }
+          $service.Stop()
+          $service.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
 
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4
@@ -196,5 +126,6 @@ jobs:
           files: |
             release/Gudini-${{ steps.meta.outputs.version }}-Windows-x64/setup.exe
             release/Gudini-${{ steps.meta.outputs.version }}-Windows-x64/Gudini-${{ steps.meta.outputs.version }}-Portable-x64.zip
+            release/Gudini-${{ steps.meta.outputs.version }}-Windows-x64/Gudini-${{ steps.meta.outputs.version }}-core-x64.zip
             release/Gudini-${{ steps.meta.outputs.version }}-Windows-x64/SHA256SUMS.txt
           generate_release_notes: true
