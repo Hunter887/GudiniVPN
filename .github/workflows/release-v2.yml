@@ -18,6 +18,9 @@ permissions:
 jobs:
   release-windows:
     runs-on: windows-latest
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
     defaults:
       run:
         shell: pwsh
@@ -96,6 +99,9 @@ jobs:
 
       - name: Package Portable ZIP and Inno Setup installer
         run: ./release.ps1 -Version "${{ steps.meta.outputs.version }}" -SkipBuild
+
+      - name: Validate generated configs with packaged engines
+        run: cargo test --locked -p gudini-core real_cores_validate_generated_configs_via_stdin
 
       - name: Verify installation on hosted Windows runner
         if: runner.environment == 'github-hosted'
