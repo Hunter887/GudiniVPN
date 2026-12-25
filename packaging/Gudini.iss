@@ -11,11 +11,11 @@ VersionInfoVersion={#MyAppVersion}
 VersionInfoTextVersion={#MyAppVersion}
 VersionInfoProductName=Gudini
 VersionInfoDescription=Установка Gudini {#MyAppVersion} для Windows x64
-DefaultDirName={localappdata}\Programs\Gudini
-UsePreviousAppDir=yes
+DefaultDirName={autopf}\Gudini
+UsePreviousAppDir=no
 DefaultGroupName=Gudini
 DisableProgramGroupPage=yes
-DisableDirPage=no
+DisableDirPage=yes
 PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -56,36 +56,32 @@ Name: "{userprograms}\Gudini"; Filename: "{app}\Gudini.exe"; WorkingDir: "{app}"
 Name: "{userdesktop}\Gudini"; Filename: "{app}\Gudini.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\gudini-service.exe"; Parameters: "--install"; Flags: runhidden waituntilterminated; StatusMsg: "Регистрация службы туннелирования Gudini..."
 Filename: "{app}\Gudini.exe"; Description: "Запустить Gudini"; Flags: postinstall nowait skipifsilent unchecked
 
 [UninstallRun]
 Filename: "{app}\gudini-service.exe"; Parameters: "--uninstall"; RunOnceId: "UninstallGudiniService"; Flags: runhidden waituntilterminated
 
 [Code]
-procedure StopProcess(ImageName: String);
-var
-  ResultCode: Integer;
-begin
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM ' + ImageName + ' /F', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-end;
-
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ResultCode: Integer;
-  ServiceExe: String;
 begin
-  Exec(ExpandConstant('{sys}\sc.exe'), 'stop GudiniVpnService', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  ServiceExe := ExpandConstant('{app}\gudini-service.exe');
-  if FileExists(ServiceExe) then
-    Exec(ServiceExe, '--uninstall', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  StopProcess('Gudini.exe');
-  StopProcess('gudini-service.exe');
-  StopProcess('sing-box.exe');
-  StopProcess('xray.exe');
-  StopProcess('mihomo.exe');
-  Sleep(500);
   Result := '';
+  if CompareText(ExpandConstant('{app}'), ExpandConstant('{autopf}\Gudini')) <> 0 then
+  begin
+    Result := 'Установите Gudini в защищённую папку Program Files.';
+    exit;
+  end;
+  Exec(ExpandConstant('{sys}\sc.exe'), 'stop GudiniVpnService', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+procedure CurStepChanged(Step: TSetupStep);
+var
+  Code: Integer;
+begin
+  if Step = ssPostInstall then
+    if not Exec(ExpandConstant('{app}\gudini-service.exe'), '--install', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
+      MsgBox('Не удалось запустить службу Gudini. Для режима TUN потребуется запуск от администратора.', mbError, MB_OK);
 end;
 
 procedure CurUninstallStepChanged(Step: TUninstallStep);

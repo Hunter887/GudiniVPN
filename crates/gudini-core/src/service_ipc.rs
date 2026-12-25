@@ -187,8 +187,8 @@ pub fn verify_pipe_client_process(
 
     if let Some(dir) = allowed_dir {
         let client_path = String::from_utf16_lossy(&buf[..len as usize]).to_ascii_lowercase();
-        let allowed_lower = dir.to_string_lossy().to_ascii_lowercase();
-        if !client_path.starts_with(&allowed_lower) {
+        let allowed_lower = dir.join("Gudini.exe").to_string_lossy().to_ascii_lowercase();
+        if client_path != allowed_lower {
             return Err(GudiniError::AccessDenied(
                 "Клиент Named Pipe находится вне доверенной директории.".to_owned(),
             ));
@@ -330,4 +330,15 @@ mod tests {
         let mut cursor = std::io::Cursor::new(fake);
         assert!(read_frame::<_, ServiceRequest>(&mut cursor).await.is_err());
     }
+}
+
+/// Only register a system service from the protected installation directory.
+#[cfg(windows)]
+pub fn installed_service_path(path: &std::path::Path) -> bool {
+    std::env::var_os("ProgramW6432")
+        .or_else(|| std::env::var_os("ProgramFiles"))
+        .is_some_and(|root| {
+            let expected = std::path::PathBuf::from(root).join("Gudini").join("gudini-service.exe");
+            path.as_os_str().eq_ignore_ascii_case(expected.as_os_str())
+        })
 }

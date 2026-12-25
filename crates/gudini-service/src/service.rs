@@ -319,6 +319,9 @@ pub fn install_windows_service() -> Result<()> {
     const ERROR_SERVICE_EXISTS: i32 = 1073;
 
     let exe = std::env::current_exe()?;
+    if !gudini_core::service_ipc::installed_service_path(&exe) {
+        anyhow::bail!("Установите Gudini через setup.exe в Program Files.");
+    }
     let service_name: Vec<u16> = "GudiniVpnService\0".encode_utf16().collect();
     let display_name: Vec<u16> = "GudiniVPN Tunnel Service\0".encode_utf16().collect();
     let bin_path: Vec<u16> = format!("\"{}\"\0", exe.display()).encode_utf16().collect();

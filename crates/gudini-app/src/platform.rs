@@ -105,6 +105,9 @@ pub fn launch_service_install_elevated(service_exe: &Path) -> Result<()> {
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
+    if !gudini_core::service_ipc::installed_service_path(service_exe) {
+        return Err(GudiniError::CoreLaunch("Установка службы доступна только после установки Gudini через setup.exe.".to_owned()));
+    }
     if !service_exe.exists() {
         return Err(GudiniError::CoreLaunch(format!(
             "Файл службы не найден: {}",

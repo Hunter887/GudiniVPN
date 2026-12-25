@@ -241,7 +241,7 @@ impl AppRuntime {
     }
 
     pub async fn refresh_environment_flags(&self) {
-        let svc = is_service_available(SERVICE_PIPE_NAME).await;
+        let svc = matches!(detect_edition(), Edition::Installed) && is_service_available(SERVICE_PIPE_NAME).await;
         let elev = is_current_process_elevated();
         let mut st = self.state.write().await;
         st.service_available = svc;
