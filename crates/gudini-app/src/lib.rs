@@ -352,8 +352,16 @@ pub fn run() {
                     .try_read()
                     .map(|s| s.to_tray)
                     .unwrap_or(true);
-            if stay_in_tray {
+            if code.is_none() {
                 api.prevent_exit();
+                if !stay_in_tray {
+                    let runtime = app_handle.state::<AppRuntime>().inner().clone();
+                    let handle = app_handle.clone();
+                    tauri::async_runtime::spawn(async move {
+                        runtime.disconnect().await;
+                        handle.exit(0);
+                    });
+                }
             }
         }
     });

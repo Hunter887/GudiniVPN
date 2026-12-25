@@ -113,6 +113,7 @@ pub struct AppRuntime {
     pub traffic: Arc<RwLock<TrafficHistory>>,
     pub icon_cache: Arc<RwLock<IconCache>>,
     pub logs: Arc<RwLock<LogRingBuffer>>,
+    lifecycle: Arc<Mutex<()>>,
     pub local_session: Arc<Mutex<Option<CoreSession>>>,
     pub using_service: Arc<RwLock<bool>>,
     pub proxy_guard: Arc<Mutex<Option<SystemProxyGuard>>>,
@@ -174,6 +175,7 @@ impl AppRuntime {
             traffic: Arc::new(RwLock::new(traffic)),
             icon_cache: Arc::new(RwLock::new(IconCache::default())),
             logs: Arc::new(RwLock::new(LogRingBuffer::default())),
+            lifecycle: Arc::new(Mutex::new(())),
             local_session: Arc::new(Mutex::new(None)),
             using_service: Arc::new(RwLock::new(false)),
             proxy_guard: Arc::new(Mutex::new(None)),
@@ -272,6 +274,21 @@ impl AppRuntime {
     }
 
     pub async fn connect(&self) -> Result<()> {
+        let _lock = self.lifecycle.lock().await;
+        if self.state.read().await.status == ConnectionStatus::Connected {
+            return Ok(());
+        }
+        let result = self.start_session().await;
+        if let Err(err) = &result {
+            self.stop_session().await;
+            let mut st = self.state.write().await;
+            st.status = ConnectionStatus::Error;
+            st.status_message = Some(err.to_string());
+        }
+        result
+    }
+
+    async fn start_session(&self) -> Result<()> {
         self.refresh_environment_flags().await;
         let (uri, legacy_hwid) = self.active_uri_and_hwid().await?;
         let prefs = self.prefs.read().await.clone();
@@ -531,6 +548,11 @@ impl AppRuntime {
     }
 
     pub async fn disconnect(&self) {
+        let _lock = self.lifecycle.lock().await;
+        self.stop_session().await;
+    }
+
+    async fn stop_session(&self) {
         {
             let mut st = self.state.write().await;
             if st.status == ConnectionStatus::Disconnected {
@@ -559,6 +581,7 @@ impl AppRuntime {
 
         let mut st = self.state.write().await;
         st.status = ConnectionStatus::Disconnected;
+        st.status_message = None;
         st.connected_since_ms = None;
         st.speed_history.clear();
     }
