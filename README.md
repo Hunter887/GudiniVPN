@@ -1,28 +1,65 @@
-# Gudini 1.8.3 для Windows x64
+# GudiniVPN v2 (ветка `v2-rust`)
 
-Мультипротокольный VPN-клиент для Windows. Инструкции по подключению и режимам работы собраны в [README.txt](README.txt).
+Ультралегковесный мультипротокольный VPN-клиент для Windows x64 на **Rust + Tauri v2 + Svelte 5 (Runes) + Tailwind CSS v4**, полностью заменяющий старую C#/.NET Framework 4.8 кодовую базу (перенесена в `legacy/` как референс) с сохранением **100% обратной совместимости** данных пользователей v1.8.3.
 
-## Сборка
+## Архитектура
 
-В Windows с установленным .NET Framework 4.8 откройте PowerShell в корне проекта.
-До сборки положите в core архив mihomo-windows-amd64-compatible-v1.19.35.zip из [Mihomo](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.35) под именем mihomo.zip и библиотеку lib/net47/YamlDotNet.dll из [NuGet](https://www.nuget.org/packages/YamlDotNet/16.3.0). Скрипт проверяет SHA-256 обоих файлов.
+Проект организован как чистый Cargo Workspace:
+
+- **`crates/gudini-core`** — асинхронное ядро (`tokio`, `serde`, `serde_yaml_ng`, `reqwest`):
+  - чтение/запись `settings.json`, `subscriptions.bin` (фоллбэк `profile.bin`), `.gudini` бэкапов через Windows DPAPI, `traffic.json`, `flags.bin` (включая извлечение доминирующего цвета флага), `FavoriteKey`, `x-hwid` и `.NET DateTime.Ticks`;
+  - модульный парсер URI/подписок и генератор конфигов для `sing-box`, `xray` (`xhttp`/`splithttp`) и `mihomo` (`wg`/`awg`) с подачей строго через `stdin`;
+  - WinAPI Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`), кольцевой буфер логов с маскированием секретов, батч-пинг по `/generate_204`, crash-safe `SystemProxyGuard` (`proxy_guard.json`), диагностика и кнопка «Починить сеть».
+- **`crates/gudini-service`** — компактная Windows-служба `GudiniVpnService` (`--install`, `--uninstall`, `--console`) для поднятия TUN без постоянного UAC:
+  - защищённый Named Pipe `\\.\pipe\GudiniVpnService` с SDDL, `first_pipe_instance(true)`, проверкой PID клиента и лимитом фрейма 2 МБ;
+  - анти-LPE: ядра резолвятся строго из `<service_exe_dir>\core` с обязательной проверкой SHA-256 перед каждым запуском.
+- **`crates/gudini-app`** — оболочка Tauri v2 с выходным бинарником **`Gudini.exe`** (полная совместимость с ярлыками, правилами брандмауэра и автозагрузкой v1.8.3) и иконкой `Gudini.ico`.
+- **`ui/`** — интерфейс «Swiss Kinetic + Living Accent» на Svelte 5 (Runes) + Tailwind CSS v4:
+  - локальные `.woff2` шрифты (`@fontsource/unbounded` и `@fontsource/jetbrains-mono`), 100% offline-first;
+  - 3 режима OKLCH-акцента (`lavender`/пресеты, `dynamic:flag`, `dynamic:telemetry`), Compact ↔ Pro морфинг окна, нативный SVG-спарклайн и кинетический одометр.
+
+## Ключевые преимущества
+
+- **Zero-RAM в фоне (Destroy-on-Close):** при закрытии окна в трей WebView2 уничтожается полностью, в памяти остаётся только фоновый Rust-процесс (~3–5 МБ) и системный трей.
+- **Zero-orphan процессы:** все дочерние ядра (`sing-box.exe`, `xray.exe`, `mihomo.exe`) привязаны к единому Windows Job Object.
+- **TUN без UAC:** служба `GudiniVpnService` устанавливается один раз при инсталляции (а в Portable-режиме доступно переключение на `System Proxy` или установка службы в 1 клик).
+- **Бесшовный апгрейд с v1.8.3:** в `packaging/Gudini.iss` сохранён оригинальный `AppId`, данные в `%LOCALAPPDATA%\LumaVPN` не затрагиваются, устаревшие файлы v1 (`YamlDotNet.dll`, шрифты `Manrope`) очищаются автоматически.
+
+## Быстрая сборка
+
+Требуются Rust (stable), Node.js 20+ и для упаковки — Inno Setup (`ISCC.exe`).
 
 ```powershell
-./build-update.ps1 -Portable -OutputFile ./Gudini.exe
+# 1. Проверка и сборка фронтенда
+npm --prefix ui ci; npm --prefix ui run check; npm --prefix ui run build
+
+# 2. Сборка всего Rust workspace (выход: target\release\Gudini.exe и gudini-service.exe)
+cargo build --release --workspace
 ```
 
-Для подключения и тестов нужны три файла из каталога `core` проверенной сборки Gudini 1.8.3. Скопируйте их в локальный каталог `core` рядом с лицензиями. Сверьте SHA-256 командой `Get-FileHash`.
+Для создания Portable ZIP, установщика `setup.exe` и `SHA256SUMS.txt`:
 
-| Файл | SHA-256 |
-| --- | --- |
-| sing-box.exe | `3B05BED4DCBFCAF2CEA3DE786486D8BCC0354582B104A31DB67C3A7C27FF9B2C` |
-| xray.exe | `1CA7A2CF61BA2C5D20B21A80D405B57933939751081CB289F07BD8DDF7CC3185` |
-| libcronet.dll | `605AF9EFEB8DAEAB3926F6C3F34E0F075EDF31645E2952BE2E2A5DCA13A97FC2` |
+```powershell
+./release.ps1 -Version 2.0.0
+```
 
-Для создания Portable ZIP и установщика запустите `./release.ps1`. Для этого требуется компилятор Inno Setup с командой `ISCC.exe` в PATH.
+## Ядра (`core/` и `core/manifest.json`)
 
-## Личные данные
+В git бинарники ядер не хранятся. Перед упаковкой или запуском положите в `core/` проверенные файлы:
 
-Добавляйте ключи и ссылки через раздел «Подписки». Файл [config.example.json](config.example.json) показывает часть параметров локального `settings.json`. Приложение не загружает этот пример автоматически. Не вписывайте в него личные данные.
+- `sing-box.exe`
+- `xray.exe`
+- `mihomo.exe`
+- `libcronet.dll` (опционально)
 
-В публичное дерево включены только перечисленные в [.gitignore](.gitignore) исходники, ресурсы и документация. При добавлении новых файлов проверьте содержимое и дополните список. Перед публикацией проверьте `git status --short` и `git diff --cached`. Не публикуйте рабочую папку целиком, каталоги Data, журналы, резервные копии или снимки экрана с данными подключения.
+При запуске `./release.ps1`:
+- если `core/manifest.json` уже существует — скрипт проверит SHA-256 каждого перечисленного файла;
+- если его нет — скрипт сгенерирует `core/manifest.json` в формате `Vec<CoreManifestEntry>` (`kind`, `version`, `sha256`, `download_url`).
+
+В CI (`.github/workflows/release-v2.yml`) ядра скачиваются автоматически с проверкой SHA-256 (перед боевым релизом зафиксируйте эталонные хеши в `env` workflow и при необходимости задайте переменные репозитория `LIBCRONET_URL` / `LIBCRONET_SHA256`).
+
+## Безопасность и приватность
+
+- Приватные ключи, UUID, пароли и HWID маскируются в логах и кастомных `Debug`-реализациях.
+- Перед коммитом проверяйте `git status --short`: не добавляйте в репозиторий `Data/`, `settings.json`, `subscriptions.bin`, `.gudini`, журналы и бинарники ядер.
+- Подробная спецификация обратной совместимости хранится в [docs/MIGRATION_SPEC.md](docs/MIGRATION_SPEC.md).
