@@ -62,15 +62,6 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm --prefix ui run build
 
-      - name: Run tests and clippy
-        run: |
-          cargo test --workspace --locked
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo clippy --workspace --locked -- -D warnings
-
-      - name: Build release binaries
-        run: cargo build --release --workspace --locked
-
       - name: Download and verify core binaries
         run: |
           $pins = Get-Content packaging/core-manifest.json -Raw | ConvertFrom-Json
@@ -93,15 +84,25 @@ jobs:
               Copy-Item -LiteralPath (Join-Path $exe[0].DirectoryName 'libcronet.dll') -Destination core/ -Force
             }
           }
+          foreach ($pin in $pins) {
+            $name = if ($pin.kind -eq 'lib-cronet') { 'libcronet.dll' } else { "$($pin.kind).exe" }
+            if ((Get-FileHash "core/$name").Hash -ne $pin.sha256) { throw "Invalid binary: $name" }
+          }
           if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
             choco install innosetup -y --no-progress
           }
 
+      - name: Run tests and clippy
+        run: |
+          cargo test --workspace --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo clippy --workspace --locked -- -D warnings
+
+      - name: Build release binaries
+        run: cargo build --release --workspace --locked
+
       - name: Package Portable ZIP and Inno Setup installer
         run: ./release.ps1 -Version "${{ steps.meta.outputs.version }}" -SkipBuild
-
-      - name: Validate generated configs with packaged engines
-        run: cargo test --locked -p gudini-core real_cores_validate_generated_configs_via_stdin
 
       - name: Verify installation on hosted Windows runner
         if: runner.environment == 'github-hosted'
