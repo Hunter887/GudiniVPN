@@ -17,19 +17,19 @@
     size: number;
     delay: number;
   }[] = [
-    { x: 14, y: 74, dx: -26, dy: 16, size: 4, delay: 90 },
-    { x: 22, y: 69, dx: -18, dy: 24, size: 3, delay: 140 },
-    { x: 30, y: 63, dx: -30, dy: 12, size: 5, delay: 195 },
-    { x: 38, y: 58, dx: -22, dy: 22, size: 3, delay: 250 },
-    { x: 46, y: 52, dx: -28, dy: 14, size: 4, delay: 305 },
-    { x: 54, y: 47, dx: -16, dy: 26, size: 3, delay: 360 },
-    { x: 62, y: 42, dx: -28, dy: 18, size: 5, delay: 420 },
-    { x: 70, y: 36, dx: -20, dy: 20, size: 3, delay: 480 },
-    { x: 78, y: 31, dx: -26, dy: 14, size: 4, delay: 540 },
-    { x: 86, y: 26, dx: -18, dy: 22, size: 3, delay: 600 },
-    { x: 34, y: 60, dx: -12, dy: -16, size: 3, delay: 225 },
-    { x: 58, y: 44, dx: -14, dy: -14, size: 3, delay: 390 },
-    { x: 74, y: 34, dx: -12, dy: -18, size: 4, delay: 510 },
+    { x: 14, y: 74, dx: -26, dy: 16, size: 4, delay: 180 },
+    { x: 22, y: 69, dx: -18, dy: 24, size: 3, delay: 300 },
+    { x: 30, y: 63, dx: -30, dy: 12, size: 5, delay: 420 },
+    { x: 38, y: 58, dx: -22, dy: 22, size: 3, delay: 540 },
+    { x: 46, y: 52, dx: -28, dy: 14, size: 4, delay: 660 },
+    { x: 54, y: 47, dx: -16, dy: 26, size: 3, delay: 780 },
+    { x: 62, y: 42, dx: -28, dy: 18, size: 5, delay: 900 },
+    { x: 70, y: 36, dx: -20, dy: 20, size: 3, delay: 1030 },
+    { x: 78, y: 31, dx: -26, dy: 14, size: 4, delay: 1160 },
+    { x: 86, y: 26, dx: -18, dy: 22, size: 3, delay: 1290 },
+    { x: 34, y: 60, dx: -12, dy: -16, size: 3, delay: 480 },
+    { x: 58, y: 44, dx: -14, dy: -14, size: 3, delay: 840 },
+    { x: 74, y: 34, dx: -12, dy: -18, size: 4, delay: 1120 },
   ];
 
   $effect(() => {
@@ -37,7 +37,7 @@
     activeRun = triggerKey;
     const timer = setTimeout(() => {
       if (activeRun === triggerKey) activeRun = 0;
-    }, 1450);
+    }, 2650);
     return () => clearTimeout(timer);
   });
 </script>
@@ -184,20 +184,20 @@
   }
 
   .warp-shuttle {
-    animation: shuttle-flight 920ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    animation: shuttle-flight 2100ms cubic-bezier(0.22, 0.85, 0.36, 1) forwards;
   }
 
   .warp-beam {
-    animation: beam-flash 980ms ease-out forwards;
+    animation: beam-flash 2200ms ease-out forwards;
   }
 
   .warp-spark {
     opacity: 0;
-    animation: spark-pop 680ms cubic-bezier(0.16, 1, 0.3, 1) var(--spark-delay, 0ms) forwards;
+    animation: spark-pop 1300ms cubic-bezier(0.16, 1, 0.3, 1) var(--spark-delay, 0ms) forwards;
   }
 
   .warp-badge {
     opacity: 0;
-    animation: badge-glide 1350ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    animation: badge-glide 2500ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
   }
 </style>

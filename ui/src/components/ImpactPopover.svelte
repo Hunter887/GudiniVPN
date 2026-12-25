@@ -19,24 +19,49 @@
 
   let { title, whenOn, whenOff, chips, animate = true }: Props = $props();
 
+  const POPOVER_WIDTH = 276;
+
   let open = $state(false);
   let openUp = $state(false);
+  let posLeft = $state(12);
+  let posTop = $state(12);
+  let posBottom = $state(12);
   let btnEl = $state<HTMLButtonElement | null>(null);
   let wrapEl = $state<HTMLSpanElement | null>(null);
+  let popoverEl = $state<HTMLDivElement | null>(null);
+
+  function portalToRoot(node: HTMLElement) {
+    const target = document.querySelector('.gudini-root') ?? document.body;
+    target.appendChild(node);
+    return () => {
+      node.remove();
+    };
+  }
+
+  function updatePosition() {
+    if (!btnEl) return;
+    const rect = btnEl.getBoundingClientRect();
+    posLeft = Math.max(12, Math.min(rect.left - 8, window.innerWidth - POPOVER_WIDTH - 12));
+    openUp = window.innerHeight - rect.bottom < 220 && rect.top > 200;
+    if (openUp) {
+      posBottom = window.innerHeight - rect.top + 8;
+    } else {
+      posTop = rect.bottom + 8;
+    }
+  }
 
   async function toggle() {
     open = !open;
     if (open) {
+      updatePosition();
       await tick();
-      if (btnEl) {
-        const rect = btnEl.getBoundingClientRect();
-        openUp = window.innerHeight - rect.bottom < 220 && rect.top > 200;
-      }
+      updatePosition();
     }
   }
 
   function handleWindowClick(e: MouseEvent) {
-    if (open && wrapEl && !wrapEl.contains(e.target as Node)) {
+    const target = e.target as Node;
+    if (open && wrapEl && !wrapEl.contains(target) && (!popoverEl || !popoverEl.contains(target))) {
       open = false;
     }
   }
@@ -47,9 +72,22 @@
     }
   }
 
+  $effect(() => {
+    if (!open) return;
+    const onScroll = () => {
+      open = false;
+    };
+    window.addEventListener('scroll', onScroll, true);
+    window.addEventListener('resize', updatePosition);
+    return () => {
+      window.removeEventListener('scroll', onScroll, true);
+      window.removeEventListener('resize', updatePosition);
+    };
+  });
+
   function chipColor(tone?: 'good' | 'warn' | 'neutral'): string {
-    if (tone === 'good') return '#34d399';
-    if (tone === 'warn') return '#fbbf24';
+    if (tone === 'good') return '#10b981';
+    if (tone === 'warn') return '#f59e0b';
     return 'var(--text-secondary)';
   }
 </script>
@@ -74,8 +112,14 @@
 
   {#if open}
     <div
+      bind:this={popoverEl}
+      {@attach portalToRoot}
       transition:fly={{ y: openUp ? 6 : -6, duration: animate ? 160 : 0, easing: cubicOut }}
-      class="absolute z-50 w-[268px] rounded-2xl border border-[var(--surface-hairline)] p-3 text-left shadow-2xl {openUp ? 'bottom-[calc(100%+8px)]' : 'top-[calc(100%+8px)]'} left-0"
+      class="fixed z-[9999] rounded-2xl border border-[var(--surface-hairline)] p-3 text-left shadow-2xl"
+      style:width={`${POPOVER_WIDTH}px`}
+      style:left={`${posLeft}px`}
+      style:top={openUp ? 'auto' : `${posTop}px`}
+      style:bottom={openUp ? `${posBottom}px` : 'auto'}
       style="background-color: var(--surface-elevated); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px);"
       role="dialog"
       aria-label={title}
@@ -94,11 +138,11 @@
 
       <div class="flex flex-col gap-2 text-[10.5px] leading-snug">
         <div>
-          <p class="font-semibold text-emerald-400">Когда включать</p>
+          <p class="font-semibold text-emerald-500">Когда включать</p>
           <p class="mt-0.5 text-[var(--text-secondary)]">{whenOn}</p>
         </div>
         <div>
-          <p class="font-semibold text-amber-400">Когда лучше выключить</p>
+          <p class="font-semibold text-amber-500">Когда лучше выключить</p>
           <p class="mt-0.5 text-[var(--text-secondary)]">{whenOff}</p>
         </div>
         <div class="flex flex-wrap gap-1 pt-1">
