@@ -514,7 +514,7 @@
         onSelectServer={(i) => void handleSelectServer(i)}
         onOpenServers={() => void toggleProMode('servers')}
         onOpenSystem={() => void toggleProMode('system')}
-        onInstallService={() => void api.installServiceElevated()}
+        onInstallService={() => void api.installServiceElevated().catch((err) => notify(String(err)))}
         onImportClipboard={() => void handleImportFromClipboard()}
         onDismissClipboard={() => {
           dismissedClipboardRaw = clipboardCandidate?.raw ?? dismissedClipboardRaw;

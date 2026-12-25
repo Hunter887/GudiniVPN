@@ -158,6 +158,8 @@ impl AppRuntime {
         let mut core_state = CoreState {
             mode: prefs.Network.mode_label().to_owned(),
             to_tray: prefs.ToTray,
+            #[cfg(windows)]
+            can_install_service: gudini_core::service_ipc::installed_service_path(&service_exe),
             is_elevated: is_current_process_elevated(),
             ..CoreState::default()
         };
@@ -338,7 +340,11 @@ impl AppRuntime {
 
         // Portable fallback: для TUN без службы и без прав администратора просим установить службу.
         if net.Tun && !service_up && !elevated {
-            let msg = "Для режима TUN установите службу GudiniVPN (один запрос UAC) или переключитесь в режим «Прокси».";
+            let msg = if self.state.read().await.can_install_service {
+                "Для режима TUN установите службу GudiniVPN или переключитесь в режим «Прокси»."
+            } else {
+                "Для TUN запустите Gudini от администратора или установите через setup.exe. Без повышения прав доступен режим «Прокси»."
+            };
             let mut st = self.state.write().await;
             st.status = ConnectionStatus::Error;
             st.status_message = Some(msg.to_owned());

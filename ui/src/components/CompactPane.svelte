@@ -192,14 +192,16 @@
 
     <!-- Журнальная типографика текущей страны -->
     <div class="flex flex-col items-center gap-1">
-      {#if needsServiceBanner}
+      {#if needsServiceBanner && !snapshot.can_install_service}
+        <span class="text-center text-[11px]">Для TUN запустите Gudini от администратора</span>
+      {:else if needsServiceBanner}
         <button
           type="button"
           onclick={onInstallService}
           class="spatial-btn cursor-pointer px-3.5 py-1.5 text-[11px] font-medium"
           style:color="var(--accent-strong)"
         >
-          Установить службу TUN без UAC
+          Установить службу TUN
         </button>
       {/if}
 
