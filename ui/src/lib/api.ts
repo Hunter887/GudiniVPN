@@ -17,6 +17,9 @@ import type {
   ServerItemDto,
   ServiceProbeResult,
   SmartPreset,
+  AdviceAction,
+  AdvisorReportDto,
+  SmartAdvice,
 } from './types';
 
 export function isTauriRuntime(): boolean {
@@ -350,9 +353,12 @@ export const api = {
   },
   setNetworkMode: async (mode: 'tun' | 'proxy' | 'local'): Promise<void> => {
     if (isTauriRuntime()) return call<void>('set_network_mode', { mode });
+    mockState.prefs.Network.AutoNetwork = mode === 'local';
+    mockState.prefs.Network.Tun = mode === 'tun';
+    mockState.prefs.Network.Proxy = mode === 'proxy';
     mockState.snapshot = {
       ...mockState.snapshot,
-      mode: mode === 'proxy' ? 'Прокси' : mode === 'local' ? 'Локальный' : 'TUN',
+      mode: mode === 'proxy' ? 'Прокси' : mode === 'local' ? 'Авто' : 'TUN',
     };
   },
   applySmartPreset: async (preset: SmartPreset, selectedApps: string[]): Promise<void> => {
@@ -483,6 +489,84 @@ export const api = {
   },
   openCoreFolder: async (): Promise<void> => {
     if (isTauriRuntime()) return call<void>('open_core_folder_cmd');
+  },
+  getAdvisorReport: async (): Promise<AdvisorReportDto> => {
+    if (isTauriRuntime()) return call<AdvisorReportDto>('get_advisor_report_cmd');
+    const net = mockState.prefs.Network;
+    const advices: SmartAdvice[] = [];
+    if (!net.TlsFragment) {
+      advices.push({
+        id: 'tspu-tls-fragment',
+        severity: 'critical',
+        category: 'ТСПУ / DPI',
+        title: 'Похоже на фильтрацию SNI со стороны ТСПУ',
+        symptom: 'TCP-рукопожатие быстрое (46 ms), но HTTP 204 уходит в таймаут при выключенном TLS Fragmentation.',
+        impact: 'Разбиение ClientHello помогает обойти блокировку SNI без смены сервера.',
+        action_label: 'Включить в 1 клик',
+        action: { kind: 'enable_tls_fragment' },
+      });
+    }
+    if (net.Mux || !mockState.prefs.Routing.profiles[mockState.prefs.Routing.current]?.custom) {
+      advices.push({
+        id: 'gaming-jitter',
+        severity: 'warning',
+        category: 'Игры и пинг',
+        title: 'Обнаружен Steam — можно снизить джиттер',
+        symptom: 'В системе активен игровой лаунчер, при этом нет игрового сплит-маршрута.',
+        impact: 'Отключение smux и игровой пресет убирают скачки пинга в UDP-матчах.',
+        action_label: 'Оптимизировать под игру',
+        action: { kind: 'optimize_gaming' },
+      });
+    }
+    if (!net.Ai) {
+      advices.push({
+        id: 'ai-unlock',
+        severity: 'warning',
+        category: 'AI / Antigravity',
+        title: 'Включите Gemini & Antigravity Unlock',
+        symptom: 'Запущен Antigravity, но выделенный маршрут ИИ выключен.',
+        impact: 'Форсированный DoH IPv4 без ECS стабилизирует Gemini, AI Studio и Antigravity.',
+        action_label: 'Включить AI Unlock',
+        action: { kind: 'enable_ai_unlock' },
+      });
+    }
+    return {
+      autopilot: {
+        enabled: net.AutoNetwork,
+        phase: net.AutoNetwork ? 'monitoring' : 'idle',
+        consecutive_failures: 0,
+        switches_last_10m: 0,
+        cooldown_remaining_secs: 0,
+        last_action: net.AutoNetwork ? 'Автопилот: TUN + Zero-Leak + Cloudflare DoH' : null,
+        last_reason: net.AutoNetwork ? 'Канал стабилен (46 ms)' : null,
+      },
+      advices,
+    };
+  },
+  applyAdviceAction: async (action: AdviceAction): Promise<Preferences> => {
+    if (isTauriRuntime()) return call<Preferences>('apply_advice_action_cmd', { action });
+    const p = mockState.prefs;
+    if (action.kind === 'enable_tls_fragment') {
+      p.Network.TlsFragment = true;
+      p.Network.UtlsFingerprint = 'randomized';
+    } else if (action.kind === 'optimize_gaming') {
+      p.Network.Mux = false;
+      p.Routing.current = Math.min(1, p.Routing.profiles.length - 1);
+      if (p.Routing.profiles[p.Routing.current]) {
+        p.Routing.profiles[p.Routing.current].custom = true;
+      }
+    } else if (action.kind === 'disable_overhead_mux') {
+      p.Network.Mux = false;
+    } else if (action.kind === 'enable_ai_unlock') {
+      p.Network.Ai = true;
+    } else if (action.kind === 'enable_strict_shield_safe_mtu') {
+      p.Network.StrictShield = true;
+      p.Network.Retry = true;
+    } else if (action.kind === 'switch_to_autopilot') {
+      p.Network.AutoNetwork = true;
+      p.Network.StrictShield = true;
+    }
+    return JSON.parse(JSON.stringify(p));
   },
   onTelemetryTick: async (cb: (snap: AppSnapshot) => void): Promise<UnlistenFn> => {
     if (!isTauriRuntime()) {

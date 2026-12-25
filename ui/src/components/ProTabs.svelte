@@ -4,6 +4,7 @@
   import AppIcon from './AppIcon.svelte';
   import FlagBadge from './FlagBadge.svelte';
   import GlassDropdown from './GlassDropdown.svelte';
+  import ImpactPopover from './ImpactPopover.svelte';
   import type { AssetUrlCache } from '../lib/api';
   import {
     CLASSIC_ACCENTS,
@@ -16,7 +17,10 @@
     stripFlagEmojis,
   } from '../lib/format';
   import type {
+    AdviceAction,
+    AdvisorReportDto,
     AppEntry,
+    AutopilotPhase,
     ClashFlow,
     CoreBinaryStatusDto,
     ExitCheckReport,
@@ -46,6 +50,8 @@
     exitReport: ExitCheckReport | null;
     checkingExit: boolean;
     coreBinaries: CoreBinaryStatusDto[];
+    advisorReport: AdvisorReportDto | null;
+    applyingAdviceId: string | null;
     pingMethod: string | null;
     pingWarning: string | null;
     prefs: Preferences | null;
@@ -70,6 +76,8 @@
     onRefreshConnections: () => void;
     onProbeServices: () => void;
     onRefreshLogs: () => void;
+    onRefreshAdvisor: () => void;
+    onApplyAdvice: (action: AdviceAction, adviceId: string) => void;
     onRefreshCores: () => void;
     onOpenCoreFolder: () => void;
     onDiagnose: () => void;
@@ -97,6 +105,8 @@
     exitReport,
     checkingExit,
     coreBinaries,
+    advisorReport,
+    applyingAdviceId,
     pingMethod,
     pingWarning,
     prefs,
@@ -121,6 +131,8 @@
     onRefreshConnections,
     onProbeServices,
     onRefreshLogs,
+    onRefreshAdvisor,
+    onApplyAdvice,
     onRefreshCores,
     onOpenCoreFolder,
     onDiagnose,
@@ -158,6 +170,25 @@
     { id: 'connections', label: 'Потоки' },
     { id: 'system', label: 'Система' },
   ];
+
+  function autopilotPhaseLabel(phase: AutopilotPhase): string {
+    switch (phase) {
+      case 'monitoring':
+        return 'Мониторинг';
+      case 'degraded_confirming':
+        return 'Подтверждение';
+      case 'cooldown':
+        return 'Кулдаун';
+      case 'waiting_for_internet':
+        return 'Ожидание сети';
+      case 'circuit_breaker_open':
+        return 'Лимит переключений';
+      case 'escalated_tls_fragment':
+        return 'Включён TLS Fragment';
+      default:
+        return 'Ожидание';
+    }
+  }
 
   const builtinServices: { id: string; label: string; desc: string }[] = [
     { id: 'Discord', label: 'Discord', desc: 'Голос и чат' },
@@ -870,13 +901,26 @@
                   </button>
                 {/each}
               </div>
-              <button
-                type="button"
-                onclick={() => onApplyPreset('bypass_lan_and_ru' as SmartPreset, selectedAppsForPreset())}
-                class="spatial-btn cursor-pointer px-3 py-1 text-[11px] font-medium"
-              >
-                Обход LAN и РФ
-              </button>
+              <div class="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onclick={() => onApplyPreset('bypass_lan_and_ru' as SmartPreset, selectedAppsForPreset())}
+                  class="spatial-btn cursor-pointer px-3 py-1 text-[11px] font-medium"
+                >
+                  Обход LAN и РФ
+                </button>
+                <ImpactPopover
+                  title="Обход LAN и РФ"
+                  whenOn="Если банки, Госуслуги и локальные устройства в Wi-Fi должны работать напрямую без VPN."
+                  whenOff="Если нужен полный туннель для всего ПК без исключений (например, в чужой сети)."
+                  chips={[
+                    { label: 'Банки/РФ', value: 'быстрее', tone: 'good' },
+                    { label: 'Приватность', value: 'сплит', tone: 'neutral' },
+                    { label: 'CPU/RAM', value: '~0%', tone: 'good' },
+                  ]}
+                  {animate}
+                />
+              </div>
             </div>
           {/if}
 
@@ -1145,8 +1189,107 @@
           </div>
 
         {:else}
-          <!-- Система: 4 логические карточки с настоящими iOS/visionOS тумблерами -->
+          <!-- Система: Умный советник и Автопилот + 4 логические карточки -->
           {#if prefs}
+            <!-- Карточка 0: Умный советник и Автопилот -->
+            <section class="settings-card settings-card-accent flex flex-col gap-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" style:color="var(--accent-strong)" aria-hidden="true">
+                    <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" />
+                  </svg>
+                  <h3 class="font-display text-[13.5px] font-semibold text-[var(--text-primary)]">Умный советник и Автопилот</h3>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  {#if advisorReport && !advisorReport.autopilot.enabled}
+                    <button
+                      type="button"
+                      onclick={() => onApplyAdvice({ kind: 'switch_to_autopilot' }, 'autopilot-enable')}
+                      class="cursor-pointer rounded-full px-2.5 py-1 text-[10.5px] font-semibold transition hover:brightness-110"
+                      style:background-color="var(--accent)"
+                      style:color="var(--accent-fg)"
+                    >
+                      Включить Автопилот
+                    </button>
+                  {/if}
+                  <button
+                    type="button"
+                    onclick={onRefreshAdvisor}
+                    class="spatial-btn cursor-pointer px-2.5 py-1 text-[10.5px] font-medium"
+                  >
+                    Обновить анализ
+                  </button>
+                </div>
+              </div>
+
+              {#if advisorReport}
+                <div
+                  class="flex flex-wrap items-center justify-between gap-2 rounded-2xl px-3 py-2 text-[11px]"
+                  style:background-color="var(--well-bg)"
+                >
+                  <div class="flex items-center gap-2">
+                    <span
+                      class="h-2 w-2 rounded-full"
+                      style:background-color={advisorReport.autopilot.enabled ? '#34d399' : 'var(--text-muted)'}
+                    ></span>
+                    <span class="font-medium text-[var(--text-primary)]">
+                      {advisorReport.autopilot.enabled ? autopilotPhaseLabel(advisorReport.autopilot.phase) : 'Режим «Авто» выключен'}
+                    </span>
+                  </div>
+                  <span class="font-mono-num text-[10px] text-[var(--text-muted)]">
+                    Анти-флаппинг: 3 замера · 90s кулдаун · {advisorReport.autopilot.switches_last_10m}/3 за 10м
+                  </span>
+                </div>
+                {#if advisorReport.autopilot.last_action}
+                  <p class="text-[11px] text-[var(--text-secondary)]">
+                    {advisorReport.autopilot.last_action}
+                  </p>
+                {/if}
+
+                {#if advisorReport.advices.length > 0}
+                  <div class="flex flex-col gap-2">
+                    {#each advisorReport.advices as adv (adv.id)}
+                      <div
+                        class="flex flex-col gap-1.5 rounded-2xl border border-[var(--surface-hairline)] p-3"
+                        style:background-color="var(--control-bg)"
+                      >
+                        <div class="flex flex-wrap items-start justify-between gap-2">
+                          <div class="min-w-0 flex-1">
+                            <div class="flex items-center gap-1.5">
+                              <span
+                                class="rounded-full px-1.5 py-0.5 text-[9.5px] font-semibold"
+                                style:background-color={adv.severity === 'critical' ? 'rgba(244,63,94,0.16)' : adv.severity === 'warning' ? 'rgba(245,158,11,0.16)' : 'var(--accent-soft)'}
+                                style:color={adv.severity === 'critical' ? (isLightTheme ? '#be123c' : '#fb7185') : adv.severity === 'warning' ? (isLightTheme ? '#b45309' : '#fbbf24') : 'var(--accent-strong)'}
+                              >
+                                {adv.category}
+                              </span>
+                              <p class="truncate text-[12px] font-semibold text-[var(--text-primary)]">{adv.title}</p>
+                            </div>
+                            <p class="mt-1 text-[10.5px] leading-snug text-[var(--text-secondary)]">{adv.symptom}</p>
+                            <p class="mt-0.5 text-[10.5px] leading-snug text-[var(--text-muted)]">{adv.impact}</p>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={applyingAdviceId === adv.id}
+                            onclick={() => onApplyAdvice(adv.action, adv.id)}
+                            class="shrink-0 cursor-pointer rounded-full px-3 py-1.5 text-[10.5px] font-semibold transition hover:brightness-110 active:scale-95 disabled:opacity-50"
+                            style:background-color="var(--accent)"
+                            style:color="var(--accent-fg)"
+                          >
+                            {applyingAdviceId === adv.id ? 'Применяю…' : adv.action_label}
+                          </button>
+                        </div>
+                      </div>
+                    {/each}
+                  </div>
+                {:else}
+                  <p class="text-[11.5px] text-emerald-400">
+                    ✓ Конфликтов и узких мест не обнаружено — конфигурация оптимальна.
+                  </p>
+                {/if}
+              {/if}
+            </section>
+
             <!-- Карточка 1: Палитра и Пространство -->
             <section class="settings-card flex flex-col gap-3">
               <div class="flex flex-wrap items-center justify-between gap-2">
@@ -1294,6 +1437,17 @@
                       <path d="M12 2l2.4 6.6L21 11l-6.6 2.4L12 20l-2.4-6.6L3 11l6.6-2.4L12 2z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" />
                     </svg>
                     <h3 class="font-display text-[13.5px] font-semibold text-[var(--text-primary)]">Gemini & Antigravity Unlock</h3>
+                    <ImpactPopover
+                      title="Gemini & Antigravity Unlock"
+                      whenOn="Если открываете Gemini, AI Studio, Antigravity, Claude или ChatGPT и видите ошибку региона."
+                      whenOff="Если не пользуетесь ИИ-сервисами или ваш основной сервер уже в США/Европе без блокировок."
+                      chips={[
+                        { label: 'Обход региона', value: '+++', tone: 'good' },
+                        { label: 'Пинг', value: 'без влияния', tone: 'good' },
+                        { label: 'CPU/RAM', value: '~0%', tone: 'good' },
+                      ]}
+                      {animate}
+                    />
                     {#if prefs.Network.Ai}
                       <span
                         class="rounded-full px-2 py-0.5 text-[9.5px] font-semibold"
@@ -1351,7 +1505,20 @@
               <div class="flex flex-col divide-y divide-[var(--surface-hairline)]">
                 <div class="setting-row">
                   <div>
-                    <p class="text-[12.5px] font-medium text-[var(--text-primary)]">Zero-Leak Shield</p>
+                    <p class="flex items-center gap-1.5 text-[12.5px] font-medium text-[var(--text-primary)]">
+                      <span>Zero-Leak Shield</span>
+                      <ImpactPopover
+                        title="Zero-Leak Shield"
+                        whenOn="В большинстве сетей (особенно в публичном Wi-Fi) для защиты DNS, WebRTC и IPv6 от утечек."
+                        whenOff="Только при отладке локальных корпоративных DNS на порту 853."
+                        chips={[
+                          { label: 'Утечки', value: 'блок 100%', tone: 'good' },
+                          { label: 'Пинг', value: 'без влияния', tone: 'good' },
+                          { label: 'CPU/RAM', value: '~0%', tone: 'good' },
+                        ]}
+                        {animate}
+                      />
+                    </p>
                     <p class="text-[10.5px] text-[var(--text-muted)]">Блок DoT:853, защита WebRTC STUN и IPv4-only DNS</p>
                   </div>
                   <button
@@ -1366,7 +1533,20 @@
 
                 <div class="setting-row">
                   <div>
-                    <p class="text-[12.5px] font-medium text-[var(--text-primary)]">TLS Fragmentation (Anti-ТСПУ)</p>
+                    <p class="flex items-center gap-1.5 text-[12.5px] font-medium text-[var(--text-primary)]">
+                      <span>TLS Fragmentation (Anti-ТСПУ)</span>
+                      <ImpactPopover
+                        title="TLS Fragmentation"
+                        whenOn="На домашнем Ростелекоме/МТС или мобильном интернете, если сайты открываются через раз."
+                        whenOff="Если всё и так летает с пингом 40 ms — сэкономите 10–15 ms на первом открытии сайта."
+                        chips={[
+                          { label: 'Обход ТСПУ', value: '+++', tone: 'good' },
+                          { label: 'Пинг старта', value: '+10–15 ms', tone: 'warn' },
+                          { label: 'CPU/RAM', value: '~0%', tone: 'good' },
+                        ]}
+                        {animate}
+                      />
+                    </p>
                     <p class="text-[10.5px] text-[var(--text-muted)]">Разбиение ClientHello SNI в sing-box и Xray</p>
                   </div>
                   <button
@@ -1381,7 +1561,20 @@
 
                 <div class="setting-row">
                   <div>
-                    <p class="text-[12.5px] font-medium text-[var(--text-primary)]">Multiplex (smux + padding)</p>
+                    <p class="flex items-center gap-1.5 text-[12.5px] font-medium text-[var(--text-primary)]">
+                      <span>Multiplex (smux + padding)</span>
+                      <ImpactPopover
+                        title="Multiplex (smux)"
+                        whenOn="При высокой задержке (>150 ms) и множестве коротких HTTPS-запросов, чтобы уменьшить число рукопожатий."
+                        whenOff="В играх (UDP) и на быстрых узлах VLESS Reality/Vision или Hysteria2."
+                        chips={[
+                          { label: 'Маскировка', value: '++', tone: 'good' },
+                          { label: 'Пинг в играх', value: '+джиттер', tone: 'warn' },
+                          { label: 'CPU/RAM', value: '+1%', tone: 'neutral' },
+                        ]}
+                        {animate}
+                      />
+                    </p>
                     <p class="text-[10.5px] text-[var(--text-muted)]">Маскировка потока и быстрые соединения</p>
                   </div>
                   <button
@@ -1395,7 +1588,20 @@
                 </div>
 
                 <div class="setting-row">
-                  <span class="text-[12px] font-medium text-[var(--text-secondary)]">uTLS отпечаток</span>
+                  <span class="flex items-center gap-1.5 text-[12px] font-medium text-[var(--text-secondary)]">
+                    <span>uTLS отпечаток</span>
+                    <ImpactPopover
+                      title="uTLS отпечаток"
+                      whenOn="Всегда оставляйте Chrome или Random — провайдер видит обычный браузерный TLS."
+                      whenOff="Переключайте на Firefox/Chrome, если редкий CDN режет случайный fingerprint."
+                      chips={[
+                        { label: 'Обход ТСПУ', value: '++', tone: 'good' },
+                        { label: 'Пинг', value: 'без влияния', tone: 'good' },
+                        { label: 'CPU/RAM', value: '~0%', tone: 'good' },
+                      ]}
+                      {animate}
+                    />
+                  </span>
                   <div class="flex gap-1">
                     {#each [
                       { id: 'chrome', label: 'Chrome' },
@@ -1415,7 +1621,20 @@
 
                 <div class="setting-row">
                   <div>
-                    <p class="text-[12.5px] font-medium text-[var(--text-primary)]">Kill Switch</p>
+                    <p class="flex items-center gap-1.5 text-[12.5px] font-medium text-[var(--text-primary)]">
+                      <span>Kill Switch</span>
+                      <ImpactPopover
+                        title="Kill Switch"
+                        whenOn="Если критично, чтобы ни один пакет не ушёл мимо VPN при обрыве туннеля."
+                        whenOff="Если при сбое VPN важнее сохранить обычный интернет и доступ к локальной сети."
+                        chips={[
+                          { label: 'Приватность', value: '+++', tone: 'good' },
+                          { label: 'LAN', value: 'блокируется', tone: 'warn' },
+                          { label: 'CPU/RAM', value: '~0%', tone: 'good' },
+                        ]}
+                        {animate}
+                      />
+                    </p>
                     <p class="text-[10.5px] text-[var(--text-muted)]">Блокировка трафика при обрыве TUN</p>
                   </div>
                   <button
@@ -1431,7 +1650,20 @@
 
                 <div class="setting-row">
                   <div>
-                    <p class="text-[12.5px] font-medium text-[var(--text-primary)]">Обход РФ (.ru / .рф)</p>
+                    <p class="flex items-center gap-1.5 text-[12.5px] font-medium text-[var(--text-primary)]">
+                      <span>Обход РФ (.ru / .рф)</span>
+                      <ImpactPopover
+                        title="Обход РФ (.ru / .рф)"
+                        whenOn="Для быстрого доступа к банкам, маркетплейсам и Госуслугам без капч."
+                        whenOff="Если хотите направлять даже российские домены через зарубежный сервер."
+                        chips={[
+                          { label: 'Скорость РФ', value: '+++', tone: 'good' },
+                          { label: 'Капчи', value: 'минимум', tone: 'good' },
+                          { label: 'CPU/RAM', value: '~0%', tone: 'good' },
+                        ]}
+                        {animate}
+                      />
+                    </p>
                     <p class="text-[10.5px] text-[var(--text-muted)]">Ускорение локальных сайтов и банков</p>
                   </div>
                   <button
@@ -1446,7 +1678,20 @@
 
                 <div class="setting-row">
                   <div>
-                    <p class="text-[12.5px] font-medium text-[var(--text-primary)]">Доступ из локальной сети (LAN)</p>
+                    <p class="flex items-center gap-1.5 text-[12.5px] font-medium text-[var(--text-primary)]">
+                      <span>Доступ из локальной сети (LAN)</span>
+                      <ImpactPopover
+                        title="Доступ из LAN"
+                        whenOn="Чтобы раздать прокси на телефон, ТВ или второй ПК в домашнем Wi-Fi."
+                        whenOff="В общественных Wi-Fi (кафе, отель, аэропорт)."
+                        chips={[
+                          { label: 'Удобство', value: '+++', tone: 'good' },
+                          { label: 'Безопасность', value: 'только дом', tone: 'warn' },
+                          { label: 'CPU/RAM', value: '~0%', tone: 'good' },
+                        ]}
+                        {animate}
+                      />
+                    </p>
                     <p class="text-[10.5px] text-[var(--text-muted)]">Общий прокси для устройств в Wi-Fi</p>
                   </div>
                   <button

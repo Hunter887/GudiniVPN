@@ -9,7 +9,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use gudini_core::config::{Preferences, load_preferences};
+use gudini_core::autopilot::{
+    AutopilotDecision, AutopilotHealthSample, AutopilotNodeCandidate, AutopilotStateMachine,
+    AutopilotStatusDto, plan_autopilot_start,
+};
+use gudini_core::config::{Preferences, load_preferences, save_preferences};
+use gudini_core::diagnostics::{AdvisorInput, SmartAdvice, analyze_and_suggest, diagnose_network};
 use gudini_core::cores::{
     ClashApiClient, CoreBinaryKind, CoreSession, JobObject, LogRingBuffer, compute_speed_point,
     spawn_stdin_process, validate_singbox_config,
@@ -47,6 +52,12 @@ pub struct ClipboardCandidate {
     pub raw: String,
     pub is_subscription: bool,
     pub label: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AdvisorReportDto {
+    pub autopilot: AutopilotStatusDto,
+    pub advices: Vec<SmartAdvice>,
 }
 
 pub fn now_ms() -> u64 {
@@ -107,6 +118,7 @@ pub struct AppRuntime {
     pub proxy_guard: Arc<Mutex<Option<SystemProxyGuard>>>,
     pub clash_api: Arc<Mutex<Option<ClashApiClient>>>,
     pub latencies_ms: Arc<RwLock<std::collections::HashMap<String, Option<u32>>>>,
+    pub autopilot: Arc<Mutex<AutopilotStateMachine>>,
 }
 
 impl AppRuntime {
@@ -167,6 +179,7 @@ impl AppRuntime {
             proxy_guard: Arc::new(Mutex::new(None)),
             clash_api: Arc::new(Mutex::new(None)),
             latencies_ms: Arc::new(RwLock::new(std::collections::HashMap::new())),
+            autopilot: Arc::new(Mutex::new(AutopilotStateMachine::new())),
         }
     }
 
@@ -268,6 +281,44 @@ impl AppRuntime {
         let service_up = self.state.read().await.service_available;
         let elevated = self.state.read().await.is_elevated;
 
+        // В режиме «Авто» (Self-Healing Autopilot) автоматически подбираем транспорт,
+        // Zero-Leak Shield, быстрый DoH и лучший узел по скорингу без ошибок доступа.
+        let mut active_uri = uri;
+        let mut auto_summary: Option<String> = None;
+        if net.AutoNetwork {
+            let candidates = self.collect_autopilot_candidates().await;
+            let plan = plan_autopilot_start(service_up, elevated, &candidates);
+            net.Tun = plan.use_tun;
+            net.Proxy = plan.use_proxy;
+            if plan.enable_strict_shield {
+                net.StrictShield = true;
+            }
+            if net.Resolver == 0 {
+                net.Resolver = plan.resolver;
+            }
+            if let Some(best_idx) = plan.chosen_server_index {
+                let mut lib = self.library.write().await;
+                if let Some(profile) = usize::try_from(lib.active)
+                    .ok()
+                    .and_then(|i| lib.items.get_mut(i))
+                    && let Some(best_uri) = profile.list.get(best_idx).cloned()
+                {
+                    profile.index = best_idx as i32;
+                    active_uri = best_uri;
+                }
+            }
+            auto_summary = Some(plan.summary.clone());
+            self.logs
+                .write()
+                .await
+                .push("autopilot", &plan.summary, now_ms());
+            self.autopilot
+                .lock()
+                .await
+                .record_manual_action(plan.summary, "Оптимальный старт режима «Авто»");
+        }
+        let uri = active_uri;
+
         // Portable fallback: для TUN без службы и без прав администратора просим установить службу.
         if net.Tun && !service_up && !elevated {
             let msg = "Для режима TUN установите службу GudiniVPN (один запрос UAC) или переключитесь в режим «Прокси».";
@@ -281,7 +332,7 @@ impl AppRuntime {
             let mut st = self.state.write().await;
             st.status = ConnectionStatus::Connecting;
             st.mode = net.mode_label().to_owned();
-            st.status_message = None;
+            st.status_message = auto_summary;
         }
 
         let ctx = ParseContext {
@@ -548,6 +599,87 @@ impl AppRuntime {
         })
     }
 
+    /// Собирает список узлов активного профиля с кэшированными задержками для Автопилота.
+    pub async fn collect_autopilot_candidates(&self) -> Vec<AutopilotNodeCandidate> {
+        let lib = self.library.read().await;
+        let lats = self.latencies_ms.read().await;
+        let Some(profile) = usize::try_from(lib.active)
+            .ok()
+            .and_then(|i| lib.items.get(i))
+        else {
+            return Vec::new();
+        };
+        profile
+            .list
+            .iter()
+            .enumerate()
+            .map(|(index, raw_uri)| {
+                let key = gudini_core::storage::favorite_key(raw_uri).unwrap_or_default();
+                let latency_ms = lats.get(&key).copied().flatten();
+                AutopilotNodeCandidate {
+                    index,
+                    favorite_key: key,
+                    latency_ms,
+                    jitter_ms: 0,
+                    fail_count: 0,
+                }
+            })
+            .collect()
+    }
+
+    /// Строит отчёт «Умный советник и Автопилот» на основе реальных метрик, процессов и конфига.
+    pub async fn build_advisor_report(&self) -> AdvisorReportDto {
+        let prefs = self.prefs.read().await.clone();
+        let state = self.state.read().await.clone();
+        let diag = diagnose_network(&self.paths.root.join(PROXY_GUARD_FILE_NAME));
+        let running_processes: Vec<String> = gudini_core::routing::discover_running_apps()
+            .into_iter()
+            .filter(|a| a.running)
+            .map(|a| a.file_name)
+            .collect();
+
+        let (active_protocol, active_transport) = match self.active_uri_and_hwid().await {
+            Ok((uri, hwid)) => match parse_node(
+                &uri,
+                &ParseContext {
+                    legacy_hwid: hwid,
+                    hwid_override: None,
+                },
+            ) {
+                Ok(n) => (
+                    Some(n.protocol.display_name().to_owned()),
+                    Some(n.canonical_uri.to_ascii_lowercase()),
+                ),
+                Err(_) => (None, None),
+            },
+            Err(_) => (None, None),
+        };
+
+        let real_delay_ms = state.active_latency_ms.and_then(|ms| u32::try_from(ms).ok());
+        let input = AdvisorInput {
+            network: prefs.Network.clone(),
+            route_profile_custom: prefs.Routing.selected().custom,
+            tcp_latency_ms: None,
+            real_delay_ms,
+            active_protocol,
+            active_transport,
+            active_country_code: state.active_country_code.clone(),
+            running_processes,
+            service_available: state.service_available,
+            is_elevated: state.is_elevated,
+            env_proxy_vars: diag.env_proxy_vars,
+            orphaned_proxy_guard: diag.orphaned_proxy_guard,
+            dns_leak_detected: None,
+        };
+        let advices = analyze_and_suggest(&input);
+        let autopilot = self
+            .autopilot
+            .lock()
+            .await
+            .status_dto(prefs.Network.AutoNetwork, now_ms() / 1000);
+        AdvisorReportDto { autopilot, advices }
+    }
+
     /// Запускает фоновый поллер (1 раз в секунду).
     /// Пока окно уничтожено (`Destroy-on-Close`), НЕ вызывает `app.emit`,
     /// только обновляет `SpeedRingBuffer` и периодически (раз в 45 сек) сохраняет `traffic.json`.
@@ -561,6 +693,7 @@ impl AppRuntime {
             let mut last_up = 0u64;
             let mut last_sample_at: Option<Instant> = None;
             let mut last_icon_state: Option<([u8; 3], bool)> = None;
+            let mut autopilot_tick: u64 = 0;
 
             loop {
                 interval.tick().await;
@@ -633,6 +766,99 @@ impl AppRuntime {
                         // Zero-RAM: отправляем событие ТОЛЬКО если окно реально существует.
                         if app_handle.get_webview_window("main").is_some() {
                             let _ = app_handle.emit("telemetry-tick", &snapshot);
+                        }
+
+                        // Периодическая проверка Автопилота (~каждые 7 сек) в режиме «Авто».
+                        autopilot_tick = autopilot_tick.wrapping_add(1);
+                        if autopilot_tick.is_multiple_of(7) {
+                            let (auto_on, tls_frag, connected) = {
+                                let p = self.prefs.read().await;
+                                let s = self.state.read().await;
+                                (
+                                    p.Network.AutoNetwork,
+                                    p.Network.TlsFragment,
+                                    s.status == ConnectionStatus::Connected,
+                                )
+                            };
+                            if auto_on && connected {
+                                let candidates = self.collect_autopilot_candidates().await;
+                                let current_idx = {
+                                    let lib = self.library.read().await;
+                                    usize::try_from(lib.active)
+                                        .ok()
+                                        .and_then(|i| {
+                                            lib.items
+                                                .get(i)
+                                                .map(|p| p.index.max(0) as usize)
+                                        })
+                                        .unwrap_or(0)
+                                };
+                                let real_delay_ms = self
+                                    .state
+                                    .read()
+                                    .await
+                                    .active_latency_ms
+                                    .and_then(|v| u32::try_from(v).ok());
+                                let sample = AutopilotHealthSample {
+                                    now_secs: now_ms() / 1000,
+                                    internet_reachable: true,
+                                    tcp_latency_ms: None,
+                                    real_delay_ms,
+                                    current_server_index: current_idx,
+                                    candidates,
+                                    tls_fragment_enabled: tls_frag,
+                                    clash_api_available: true,
+                                };
+                                let decision = self.autopilot.lock().await.evaluate(&sample);
+                                match decision {
+                                    AutopilotDecision::EnableTlsFragment { reason } => {
+                                        let prefs_copy = {
+                                            let mut p = self.prefs.write().await;
+                                            p.Network.TlsFragment = true;
+                                            p.Network.UtlsFingerprint = "randomized".to_owned();
+                                            p.clone()
+                                        };
+                                        let _ = save_preferences(
+                                            &self.paths.settings_json,
+                                            &prefs_copy,
+                                        );
+                                        self.logs
+                                            .write()
+                                            .await
+                                            .push("autopilot", &reason, now_ms());
+                                        self.state.write().await.status_message = Some(reason);
+                                    }
+                                    AutopilotDecision::HotSwitchNode {
+                                        target_index,
+                                        reason,
+                                        ..
+                                    } => {
+                                        {
+                                            let mut lib = self.library.write().await;
+                                            if let Some(profile) = usize::try_from(lib.active)
+                                                .ok()
+                                                .and_then(|i| lib.items.get_mut(i))
+                                                && target_index < profile.list.len()
+                                            {
+                                                profile.index = target_index as i32;
+                                            }
+                                            let mut st = self.state.write().await;
+                                            Self::apply_active_server_metadata(
+                                                &mut st,
+                                                &lib,
+                                                &self.flags,
+                                            );
+                                            st.status_message = Some(reason.clone());
+                                        }
+                                        self.logs
+                                            .write()
+                                            .await
+                                            .push("autopilot", &reason, now_ms());
+                                    }
+                                    AutopilotDecision::Hold { .. }
+                                    | AutopilotDecision::WaitForInternet { .. } => {}
+                                }
+                            }
                         }
                     }
                     Err(err) => {

@@ -157,9 +157,9 @@
     vec3 nebBrightTint = mix(u_accent_rgb, vec3(0.95, 0.93, 1.0), 0.24 * nebCore);
     float nebMask = clamp(nebWisp * (0.45 + 0.55 * diagonalBand) + sphereHalo * 0.38, 0.0, 1.0);
     float connBoost = mix(0.26, 0.92, u_conn);
-    float oledScale = mix(1.0, 0.54, u_oled);
+    float oledScale = mix(0.74, 0.18, u_oled);
 
-    vec3 darkBase = mix(vec3(0.022, 0.022, 0.042), vec3(0.0), u_oled);
+    vec3 darkBase = mix(vec3(0.010, 0.010, 0.020), vec3(0.0), u_oled);
     vec3 darkCol = darkBase;
     darkCol += mix(nebDarkTint, nebBrightTint, nebCore) * nebMask * connBoost * 0.58 * oledScale;
     darkCol += u_accent_rgb * sphereHalo * mix(0.06, 0.28, u_conn) * oledScale;
@@ -182,9 +182,9 @@
     starCol += mix(vec3(1.0), u_accent_rgb, 0.26) * sNear * 0.95;
     darkCol += starCol * starVis * (1.0 + wave * 1.35);
 
-    // Деликатное виньетирование краёв для ощущения бездонного космоса
+    // Деликатное виньетирование краёв (в OLED — абсолютный #000000 по краям)
     float vig = 1.0 - smoothstep(0.65, 1.55, length((uv - 0.5) * vec2(aspect * 0.85, 1.05)));
-    darkCol *= mix(0.76, 1.0, vig);
+    darkCol *= mix(mix(0.65, 0.0, u_oled), 1.0, vig);
 
     // 3. Prismatic Daylight Aurora & Caustics (собственный выразительный стиль светлой темы)
     vec3 lightBase = vec3(0.955, 0.948, 0.985);

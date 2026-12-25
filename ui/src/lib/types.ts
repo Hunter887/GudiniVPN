@@ -222,3 +222,50 @@ export interface CoreBinaryStatusDto {
   valid_sha256: boolean | null;
   status: 'valid' | 'missing' | 'mismatch';
 }
+
+export type AutopilotPhase =
+  | 'idle'
+  | 'monitoring'
+  | 'degraded_confirming'
+  | 'cooldown'
+  | 'waiting_for_internet'
+  | 'circuit_breaker_open'
+  | 'escalated_tls_fragment';
+
+export interface AutopilotStatusDto {
+  enabled: boolean;
+  phase: AutopilotPhase;
+  consecutive_failures: number;
+  switches_last_10m: number;
+  cooldown_remaining_secs: number;
+  last_action: string | null;
+  last_reason: string | null;
+}
+
+export type AdviceSeverity = 'info' | 'warning' | 'critical';
+
+export type AdviceAction =
+  | { kind: 'enable_tls_fragment' }
+  | { kind: 'optimize_gaming' }
+  | { kind: 'disable_overhead_mux' }
+  | { kind: 'enable_ai_unlock' }
+  | { kind: 'enable_strict_shield_safe_mtu' }
+  | { kind: 'repair_network' }
+  | { kind: 'install_service' }
+  | { kind: 'switch_to_autopilot' };
+
+export interface SmartAdvice {
+  id: string;
+  severity: AdviceSeverity;
+  category: string;
+  title: string;
+  symptom: string;
+  impact: string;
+  action_label: string;
+  action: AdviceAction;
+}
+
+export interface AdvisorReportDto {
+  autopilot: AutopilotStatusDto;
+  advices: SmartAdvice[];
+}

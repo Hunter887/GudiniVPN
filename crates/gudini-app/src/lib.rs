@@ -313,6 +313,8 @@ pub fn run() {
             commands::select_route_profile_cmd,
             commands::get_core_binaries_status_cmd,
             commands::open_core_folder_cmd,
+            commands::get_advisor_report_cmd,
+            commands::apply_advice_action_cmd,
         ])
         .setup(move |app| {
             if let Err(err) = setup_tray(app.handle()) {

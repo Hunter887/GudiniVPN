@@ -6,7 +6,13 @@
   import Sparkline from './Sparkline.svelte';
   import type { AssetUrlCache } from '../lib/api';
   import { formatUptime, latencyColor, pluralNodes, splitSpeed, stripFlagEmojis } from '../lib/format';
-  import type { AppSnapshot, ClipboardCandidate, Preferences, ServerItemDto } from '../lib/types';
+  import type {
+    AdvisorReportDto,
+    AppSnapshot,
+    ClipboardCandidate,
+    Preferences,
+    ServerItemDto,
+  } from '../lib/types';
 
   interface Props {
     snapshot: AppSnapshot;
@@ -21,10 +27,12 @@
     proMode: boolean;
     clipboardCandidate: ClipboardCandidate | null;
     importingClipboard: boolean;
+    advisorReport: AdvisorReportDto | null;
     onToggleConnection: () => void;
     onSetMode: (mode: 'tun' | 'proxy' | 'local') => void;
     onSelectServer: (index: number) => void;
     onOpenServers: () => void;
+    onOpenSystem: () => void;
     onInstallService: () => void;
     onImportClipboard: () => void;
     onDismissClipboard: () => void;
@@ -43,10 +51,12 @@
     proMode,
     clipboardCandidate,
     importingClipboard,
+    advisorReport,
     onToggleConnection,
     onSetMode,
     onSelectServer,
     onOpenServers,
+    onOpenSystem,
     onInstallService,
     onImportClipboard,
     onDismissClipboard,
@@ -231,7 +241,7 @@
   </div>
 
   <!-- Нижняя зона: живая нить скорости на всю ширину + Floating Dock -->
-  <div class="relative flex flex-col gap-2 pt-1 pb-4">
+  <div class="relative flex flex-col gap-1.5 pt-0.5 pb-2.5">
     <div class="pointer-events-none flex items-baseline justify-between px-5 text-[11px]">
       <div class="font-mono-num flex items-baseline gap-1 leading-none">
         <span style:color="var(--accent-strong)">↓</span>
@@ -272,6 +282,28 @@
         {/each}
       </div>
     </div>
+
+    {#if advisorReport && (advisorReport.advices.length > 0 || advisorReport.autopilot.enabled)}
+      <div class="flex justify-center px-5 pt-0.5">
+        <button
+          type="button"
+          onclick={onOpenSystem}
+          class="flex max-w-full cursor-pointer items-center gap-1.5 rounded-full border border-[var(--surface-hairline)] px-3 py-1 text-[10.5px] font-medium transition hover:border-[var(--accent-border)]"
+          style:background-color="var(--control-bg)"
+          style:color={advisorReport.advices.length > 0 ? 'var(--accent-strong)' : 'var(--text-secondary)'}
+        >
+          <span aria-hidden="true">✦</span>
+          <span class="truncate">
+            {#if advisorReport.advices.length > 0}
+              Советник: {advisorReport.advices.length} {advisorReport.advices.length === 1 ? 'совет' : advisorReport.advices.length < 5 ? 'совета' : 'советов'}
+            {:else}
+              Автопилот активен
+            {/if}
+          </span>
+          <span class="opacity-60">›</span>
+        </button>
+      </div>
+    {/if}
   </div>
 
   <!-- Выдвижная нижняя шторка быстрого выбора страны (Bottom Sheet) -->

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { cubicOut } from 'svelte/easing';
   import { fly } from 'svelte/transition';
+  import AutopilotWarpOverlay from './components/AutopilotWarpOverlay.svelte';
   import CommandPalette from './components/CommandPalette.svelte';
   import CompactPane from './components/CompactPane.svelte';
   import CosmosBackdrop from './components/CosmosBackdrop.svelte';
@@ -11,6 +12,8 @@
   import { AssetUrlCache, api } from './lib/api';
   import { resolveAccentHue } from './lib/format';
   import type {
+    AdviceAction,
+    AdvisorReportDto,
     AppEntry,
     AppSnapshot,
     ClashFlow,
@@ -63,6 +66,9 @@
   let exitReport = $state<ExitCheckReport | null>(null);
   let checkingExit = $state(false);
   let coreBinaries = $state<CoreBinaryStatusDto[]>([]);
+  let advisorReport = $state<AdvisorReportDto | null>(null);
+  let applyingAdviceId = $state<string | null>(null);
+  let autopilotBurstKey = $state(0);
   let pingMethod = $state<string | null>(null);
   let pingWarning = $state<string | null>(null);
   let feedbackToast = $state<string | null>(null);
@@ -179,6 +185,11 @@
     try {
       await api.setNetworkMode(mode);
       snapshot = await api.getSnapshot();
+      prefs = await api.getSettings();
+      if (mode === 'local') {
+        autopilotBurstKey += 1;
+      }
+      void handleRefreshAdvisor();
     } catch {
       // ignore
     }
@@ -363,6 +374,31 @@
     return res;
   }
 
+  async function handleRefreshAdvisor() {
+    try {
+      advisorReport = await api.getAdvisorReport();
+    } catch {
+      // ignore
+    }
+  }
+
+  async function handleApplyAdvice(action: AdviceAction, adviceId: string) {
+    applyingAdviceId = adviceId;
+    try {
+      prefs = await api.applyAdviceAction(action);
+      if (action.kind === 'switch_to_autopilot') {
+        autopilotBurstKey += 1;
+        snapshot = await api.getSnapshot();
+      }
+      await handleRefreshAdvisor();
+      notify('Рекомендация применена');
+    } catch (err) {
+      notify(String(err));
+    } finally {
+      applyingAdviceId = null;
+    }
+  }
+
   $effect(() => {
     let alive = true;
     let unlistenTelemetry: (() => void) | undefined;
@@ -370,17 +406,19 @@
 
     (async () => {
       try {
-        const [snap, loadedPrefs, p, s] = await Promise.all([
+        const [snap, loadedPrefs, p, s, adv] = await Promise.all([
           api.getSnapshot(),
           api.getSettings(),
           api.getProfiles(),
           api.getServers(),
+          api.getAdvisorReport(),
         ]);
         if (!alive) return;
         snapshot = snap;
         prefs = loadedPrefs;
         profiles = p;
         servers = s;
+        advisorReport = adv;
         const initialClip = await api.checkClipboard();
         clipboardCandidate =
           initialClip && initialClip.raw !== dismissedClipboardRaw ? initialClip : null;
@@ -418,6 +456,7 @@
     if (activeTab === 'system') {
       void handleRefreshLogs();
       void handleDiagnose();
+      void handleRefreshAdvisor();
       void api.getCoreBinariesStatus().then((list) => (coreBinaries = list));
     }
   });
@@ -439,6 +478,11 @@
     {proMode}
   />
   <FestiveOverlay enabled={prefs?.Art ?? false} {animate} isLight={Boolean(prefs?.Light && !prefs?.Black)} />
+  <AutopilotWarpOverlay
+    triggerKey={autopilotBurstKey}
+    {animate}
+    isLight={Boolean(prefs?.Light && !prefs?.Black)}
+  />
 
   <Titlebar
     status={snapshot.status}
@@ -464,10 +508,12 @@
         {proMode}
         {clipboardCandidate}
         {importingClipboard}
+        {advisorReport}
         onToggleConnection={() => void handleToggleConnection()}
         onSetMode={(m) => void handleSetMode(m)}
         onSelectServer={(i) => void handleSelectServer(i)}
         onOpenServers={() => void toggleProMode('servers')}
+        onOpenSystem={() => void toggleProMode('system')}
         onInstallService={() => void api.installServiceElevated()}
         onImportClipboard={() => void handleImportFromClipboard()}
         onDismissClipboard={() => {
@@ -497,6 +543,8 @@
           {exitReport}
           {checkingExit}
           {coreBinaries}
+          {advisorReport}
+          {applyingAdviceId}
           {pingMethod}
           {pingWarning}
           {prefs}
@@ -521,6 +569,8 @@
           onRefreshConnections={() => void handleRefreshConnections()}
           onProbeServices={() => void handleProbeServices()}
           onRefreshLogs={() => void handleRefreshLogs()}
+          onRefreshAdvisor={() => void handleRefreshAdvisor()}
+          onApplyAdvice={(action, id) => void handleApplyAdvice(action, id)}
           onRefreshCores={() => void handleRefreshCores()}
           onOpenCoreFolder={() => void handleOpenCoreFolder()}
           onDiagnose={() => void handleDiagnose()}

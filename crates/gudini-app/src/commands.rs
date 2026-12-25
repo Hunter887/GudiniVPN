@@ -386,8 +386,9 @@ pub async fn set_network_mode(mode: String, runtime: State<'_, AppRuntime>) -> R
                 prefs.Network.Tun = false;
                 prefs.Network.Proxy = true;
             }
-            "local" => {
-                prefs.Network.AutoNetwork = false;
+            "local" | "auto" => {
+                prefs.Network.AutoNetwork = true;
+                prefs.Network.StrictShield = true;
                 prefs.Network.Tun = false;
                 prefs.Network.Proxy = false;
             }
@@ -1185,6 +1186,69 @@ pub async fn select_route_profile_cmd(
             return Err("Профиль маршрутизации не найден.".to_owned());
         }
         prefs.Routing.current = index as i32;
+        prefs.clone()
+    };
+    save_preferences(&runtime.paths.settings_json, &prefs_copy).map_err(|e| e.to_string())?;
+    Ok(prefs_copy)
+}
+
+#[tauri::command]
+pub async fn get_advisor_report_cmd(
+    runtime: State<'_, AppRuntime>,
+) -> Result<crate::orchestrator::AdvisorReportDto, String> {
+    Ok(runtime.build_advisor_report().await)
+}
+
+#[tauri::command]
+pub async fn apply_advice_action_cmd(
+    action: gudini_core::diagnostics::AdviceAction,
+    runtime: State<'_, AppRuntime>,
+) -> Result<Preferences, String> {
+    use gudini_core::diagnostics::AdviceAction;
+    match action {
+        AdviceAction::RepairNetwork => {
+            let guard = runtime.paths.root.join(PROXY_GUARD_FILE_NAME);
+            repair_network(&guard).map_err(|e| e.to_string())?;
+            return Ok(runtime.prefs.read().await.clone());
+        }
+        AdviceAction::InstallService => {
+            crate::platform::launch_service_install_elevated(&runtime.service_exe)
+                .map_err(|e| e.to_string())?;
+            return Ok(runtime.prefs.read().await.clone());
+        }
+        _ => {}
+    }
+
+    let prefs_copy = {
+        let mut prefs = runtime.prefs.write().await;
+        match action {
+            AdviceAction::EnableTlsFragment => {
+                prefs.Network.TlsFragment = true;
+                prefs.Network.UtlsFingerprint = "randomized".to_owned();
+            }
+            AdviceAction::OptimizeGaming => {
+                prefs.Network.Mux = false;
+                let profile = prefs.Routing.selected_mut();
+                *profile = build_smart_preset(SmartPreset::Gaming, &[]);
+                normalize_routes(&mut prefs).map_err(|e| e.to_string())?;
+            }
+            AdviceAction::DisableOverheadMux => {
+                prefs.Network.Mux = false;
+            }
+            AdviceAction::EnableAiUnlock => {
+                prefs.Network.Ai = true;
+            }
+            AdviceAction::EnableStrictShieldSafeMtu => {
+                prefs.Network.StrictShield = true;
+                prefs.Network.Retry = true;
+            }
+            AdviceAction::SwitchToAutopilot => {
+                prefs.Network.AutoNetwork = true;
+                prefs.Network.StrictShield = true;
+            }
+            AdviceAction::RepairNetwork | AdviceAction::InstallService => unreachable!(),
+        }
+        prefs.Network.normalize();
         prefs.clone()
     };
     save_preferences(&runtime.paths.settings_json, &prefs_copy).map_err(|e| e.to_string())?;
