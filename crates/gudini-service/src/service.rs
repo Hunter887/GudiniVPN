@@ -238,6 +238,9 @@ impl ServiceState {
 }
 
 #[cfg(windows)]
+pub static STOP: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+#[cfg(windows)]
 pub async fn run_service_loop() -> Result<()> {
     use std::os::windows::io::AsRawHandle;
 
@@ -284,6 +287,10 @@ pub async fn run_service_loop() -> Result<()> {
                         }
                     }
                 });
+            }
+            _ = STOP.notified() => {
+                state.lock().await.stop_active().await;
+                break;
             }
             _ = tokio::signal::ctrl_c() => {
                 info!("Получен сигнал остановки GudiniVpnService");
@@ -372,22 +379,16 @@ pub fn install_windows_service() -> Result<()> {
                     display_name.as_ptr(),
                 )
             };
-            if updated == 0 {
-                warn!(
-                    error = %std::io::Error::last_os_error(),
-                    "Не удалось обновить путь службы GudiniVpnService"
-                );
-            }
-            let started = unsafe { StartServiceW(existing, 0, std::ptr::null()) };
-            if started == 0 {
-                warn!(
-                    error = %std::io::Error::last_os_error(),
-                    "Существующая служба GudiniVpnService не запущена повторно"
-                );
-            }
+            let failed = updated == 0 || unsafe { StartServiceW(existing, 0, std::ptr::null()) } == 0;
+            let error = failed.then(std::io::Error::last_os_error);
             unsafe {
                 CloseServiceHandle(existing);
                 CloseServiceHandle(scm);
+            }
+            if let Some(err) = error
+                && (updated == 0 || err.raw_os_error() != Some(1056))
+            {
+                anyhow::bail!("Не удалось обновить или запустить службу: {err}");
             }
             info!("Служба GudiniVpnService обновлена");
             return Ok(());
@@ -399,12 +400,13 @@ pub fn install_windows_service() -> Result<()> {
     }
 
     let started = unsafe { StartServiceW(svc, 0, std::ptr::null()) };
-    if started == 0 {
-        warn!(error = %std::io::Error::last_os_error(), "Служба создана, но не запустилась сразу");
-    }
+    let error = (started == 0).then(std::io::Error::last_os_error);
     unsafe {
         CloseServiceHandle(svc);
         CloseServiceHandle(scm);
+    }
+    if let Some(err) = error {
+        anyhow::bail!("Не удалось запустить службу: {err}");
     }
     info!("Служба GudiniVpnService установлена");
     Ok(())
