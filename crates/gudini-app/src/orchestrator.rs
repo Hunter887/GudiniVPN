@@ -43,7 +43,7 @@ use tokio::sync::{Mutex, RwLock};
 use tracing::{info, warn};
 use uuid::Uuid;
 
-pub const DEFAULT_MIXED_PORT: u16 = 7897;
+use gudini_core::protocols::codegen_singbox::DEFAULT_MIXED_PORT;
 const TRAFFIC_FLUSH_INTERVAL: Duration = Duration::from_secs(45);
 const EMBEDDED_FLAGS_BIN: &[u8] = include_bytes!("../../../flags.bin");
 
@@ -87,9 +87,35 @@ pub fn today_key() -> String {
     format!("{year:04}-{m:02}-{d:02}")
 }
 
-fn pick_ephemeral_port() -> Result<u16> {
-    let listener = TcpListener::bind("127.0.0.1:0")?;
-    Ok(listener.local_addr()?.port())
+// Keep sockets bound while assigning the other ports for the same session.
+fn reserve_local_port(preferred: u16) -> Result<TcpListener> {
+    let bind = |port| TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port));
+    if preferred != 0 {
+        for port in preferred..=preferred.saturating_add(10) {
+            if let Ok(listener) = bind(port) {
+                return Ok(listener);
+            }
+        }
+    }
+    Ok(bind(0)?)
+}
+
+async fn wait_for_local_proxy(api: &ClashApiClient, port: u16) -> Result<()> {
+    // Loopback only. No external website or tunnel probe during startup.
+    tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            if api.fetch_connections().await.is_ok()
+                && tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).await.is_ok()
+            {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .map_err(|_| GudiniError::CoreLaunch(format!(
+        "Локальный прокси Gudini не запустился на порту {port}. Повторите подключение."
+    )))
 }
 
 fn detect_edition() -> Edition {
@@ -363,7 +389,11 @@ impl AppRuntime {
             hwid_override: None,
         };
         let node = parse_node(&uri, &ctx)?;
-        let clash_port = pick_ephemeral_port()?;
+        let mixed_socket = reserve_local_port(DEFAULT_MIXED_PORT)?;
+        let mixed_port = mixed_socket.local_addr()?.port();
+        let clash_socket = reserve_local_port(0)?;
+        let clash_port = clash_socket.local_addr()?.port();
+        let mut bridge_socket = None;
         let clash_secret = Uuid::new_v4().simple().to_string();
 
         let mut bridges_ipc: Vec<BridgeStartSpec> = Vec::new();
@@ -371,7 +401,9 @@ impl AppRuntime {
         let primary_outbound = match &node.outbound {
             OutboundTarget::SingBox(v) => v.clone(),
             OutboundTarget::XhttpBridge { bridge, .. } => {
-                let b_port = pick_ephemeral_port()?;
+                let socket = reserve_local_port(0)?;
+                let b_port = socket.local_addr()?.port();
+                bridge_socket = Some(socket);
                 let b_pass = Uuid::new_v4().simple().to_string();
                 let ip = tokio::net::lookup_host((node.host.as_str(), node.port))
                     .await
@@ -395,7 +427,9 @@ impl AppRuntime {
                 socks5_singbox_outbound("vpn", b_port, "luma", &b_pass)
             }
             OutboundTarget::WireGuardBridge(spec) => {
-                let b_port = pick_ephemeral_port()?;
+                let socket = reserve_local_port(0)?;
+                let b_port = socket.local_addr()?.port();
+                bridge_socket = Some(socket);
                 let b_pass = Uuid::new_v4().simple().to_string();
                 let ip = tokio::net::lookup_host((node.host.as_str(), node.port))
                     .await
@@ -446,7 +480,7 @@ impl AppRuntime {
         let opts = SingBoxBuildOptions {
             network: net.clone(),
             route_profile: prefs.Routing.selected().clone(),
-            mixed_port: DEFAULT_MIXED_PORT,
+            mixed_port,
             server_ip: None,
             physical_adapter: None,
             remote_fallback: 0,
@@ -462,7 +496,9 @@ impl AppRuntime {
         };
         let singbox_config = build_singbox_config(primary_outbound, &opts)?;
 
+        let api = ClashApiClient::new(clash_port, clash_secret.clone())?;
         if service_up {
+            drop((bridge_socket, mixed_socket, clash_socket));
             let req = ServiceRequest::StartTunnel {
                 singbox_config,
                 bridges: bridges_ipc,
@@ -488,6 +524,7 @@ impl AppRuntime {
         } else {
             // Локальный запуск (Portable / System Proxy) с JobObject.
             let job = JobObject::new()?;
+            drop(bridge_socket);
             let mut spawned_bridges = Vec::new();
             for b in bridges_ipc {
                 let exe = self.core_dir.join(b.kind.file_name());
@@ -511,6 +548,7 @@ impl AppRuntime {
 
             let sb_exe = self.core_dir.join(CoreBinaryKind::SingBox.file_name());
             validate_singbox_config(&sb_exe, &singbox_config, &job).await?;
+            drop((mixed_socket, clash_socket));
             let sing_box = spawn_stdin_process(
                 &sb_exe,
                 &["run", "-c", "stdin", "--disable-color"],
@@ -522,28 +560,28 @@ impl AppRuntime {
             )
             .await?;
 
-            let api = ClashApiClient::new(clash_port, clash_secret.clone())?;
             *self.local_session.lock().await = Some(CoreSession {
                 job,
                 sing_box,
                 bridges: spawned_bridges,
-                clash_api: api,
+                clash_api: api.clone(),
                 logs: Arc::clone(&self.logs),
             });
             *self.using_service.write().await = false;
         }
 
+        wait_for_local_proxy(&api, mixed_port).await?;
         if net.Proxy {
             let guard_path = self.paths.root.join(PROXY_GUARD_FILE_NAME);
-            let proxy_addr = format!("127.0.0.1:{DEFAULT_MIXED_PORT}");
+            let proxy_addr = format!("127.0.0.1:{mixed_port}");
             let guard = SystemProxyGuard::enable(guard_path, &proxy_addr)?;
             *self.proxy_guard.lock().await = Some(guard);
         }
 
-        let api = ClashApiClient::new(clash_port, clash_secret)?;
         *self.clash_api.lock().await = Some(api);
 
         let mut st = self.state.write().await;
+        st.mixed_port = Some(mixed_port);
         st.status = ConnectionStatus::Connected;
         st.connected_since_ms = Some(now_ms());
         st.down_total_bytes = 0;
@@ -564,6 +602,7 @@ impl AppRuntime {
             if st.status == ConnectionStatus::Disconnected {
                 return;
             }
+            st.mixed_port = None;
             st.status = ConnectionStatus::Disconnecting;
         }
 
@@ -896,5 +935,22 @@ impl AppRuntime {
                 }
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod port_tests {
+    use super::*;
+
+    #[test]
+    fn occupied_port_is_not_reused_or_closed() {
+        let other = reserve_local_port(0).unwrap();
+        let port = other.local_addr().unwrap().port();
+        let selected = reserve_local_port(port).unwrap();
+        assert_ne!(selected.local_addr().unwrap().port(), port);
+        assert!(selected.local_addr().unwrap().ip().is_loopback());
+        assert!(TcpListener::bind(other.local_addr().unwrap()).is_err());
+        drop(other);
+        assert_eq!(reserve_local_port(port).unwrap().local_addr().unwrap().port(), port);
     }
 }

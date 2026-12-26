@@ -36,6 +36,7 @@
   } from '../lib/types';
 
   interface Props {
+    mixedPort?: number | null;
     activeTab: ProTab;
     onSelectTab: (tab: ProTab) => void;
     profiles: ProfileDto[];
@@ -91,6 +92,7 @@
   }
 
   let {
+    mixedPort,
     activeTab,
     onSelectTab,
     profiles,
@@ -1807,6 +1809,9 @@
                     Восстановить
                   </button>
                 </div>
+                {#if mixedPort}
+                  <span class="font-mono-num text-xs">127.0.0.1:{mixedPort}</span>
+                {/if}
                 <div class="flex flex-wrap gap-1">
                   {#each [
                     { id: 'powershell', label: 'PS' },
@@ -1818,7 +1823,6 @@
                       type="button"
                       onclick={() => {
                         onCopyTerminalProxy(sh.id as 'powershell' | 'cmd' | 'bash' | 'git');
-                        showHint(`${sh.label} скопирован`);
                       }}
                       class="spatial-btn font-mono-num cursor-pointer px-2 py-1 text-[10px] font-medium"
                     >

@@ -382,6 +382,15 @@
     }
   }
 
+  async function copyProxy(shell: 'powershell' | 'cmd' | 'bash' | 'git') {
+    try {
+      await api.copyTerminalProxy(shell);
+      notify("Прокси для " + shell + " скопирован");
+    } catch (err) {
+      notify(String(err));
+    }
+  }
+
   async function handleApplyAdvice(action: AdviceAction, adviceId: string) {
     applyingAdviceId = adviceId;
     try {
@@ -529,6 +538,7 @@
         class="flex min-w-0 flex-1"
       >
         <ProTabs
+          mixedPort={snapshot.mixed_port}
           {activeTab}
           onSelectTab={(t) => (activeTab = t)}
           {profiles}
@@ -578,10 +588,7 @@
           onRepair={() => void handleRepair()}
           onExportBackup={() => api.exportBackupGudini()}
           onImportBackup={handleImportBackup}
-          onCopyTerminalProxy={(sh) => {
-            void api.copyTerminalProxy(sh);
-            notify(`Прокси для ${sh} скопирован`);
-          }}
+          onCopyTerminalProxy={copyProxy}
           onNotify={notify}
           onUpdatePrefs={(next) => void handleUpdatePrefs(next)}
         />
@@ -591,6 +598,7 @@
 
   {#if paletteOpen}
     <CommandPalette
+          mixedPort={snapshot.mixed_port}
       {servers}
       {animate}
       onClose={() => (paletteOpen = false)}
@@ -606,10 +614,7 @@
         if (prefs) void handleUpdatePrefs({ ...prefs, Art: !prefs.Art });
       }}
       onPingAll={() => void handlePingAll()}
-      onCopyProxy={(sh) => {
-        void api.copyTerminalProxy(sh);
-        notify(`Прокси для ${sh} скопирован`);
-      }}
+      onCopyProxy={copyProxy}
     />
   {/if}
 

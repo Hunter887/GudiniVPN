@@ -24,13 +24,13 @@ use gudini_core::routing::{
     hash_app_path,
 };
 use gudini_core::service_ipc::{SERVICE_PIPE_NAME, ServiceRequest, ServiceResponse, send_service_request};
-use gudini_core::state::{AppSnapshot, ConnectionStatus};
+use gudini_core::state::AppSnapshot;
 use gudini_core::storage::{BackupData, Profile, ProfileLibrary, pack_backup, save_library, unpack_backup};
 use serde::Serialize;
 use tauri::State;
 use tauri::ipc::Response as IpcResponse;
 
-use crate::orchestrator::{AppRuntime, ClipboardCandidate, DEFAULT_MIXED_PORT};
+use crate::orchestrator::{AppRuntime, ClipboardCandidate};
 use crate::platform::{
     launch_service_install_elevated, pick_file_dialog, save_file_dialog, write_clipboard_text,
 };
@@ -789,8 +789,10 @@ pub async fn check_clipboard_import(
 }
 
 #[tauri::command]
-pub fn copy_terminal_proxy(shell: Option<String>) -> Result<String, String> {
-    let addr = format!("http://127.0.0.1:{DEFAULT_MIXED_PORT}");
+pub async fn copy_terminal_proxy(shell: Option<String>, runtime: State<'_, AppRuntime>) -> Result<String, String> {
+    let port = runtime.state.read().await.mixed_port
+        .ok_or("Сначала подключитесь к серверу Gudini.")?;
+    let addr = format!("http://127.0.0.1:{port}");
     let text = match shell.as_deref() {
         Some("cmd") => format!("set HTTP_PROXY={addr}&& set HTTPS_PROXY={addr}"),
         Some("bash") => format!("export HTTP_PROXY=\"{addr}\" HTTPS_PROXY=\"{addr}\""),
@@ -1022,12 +1024,7 @@ pub fn generate_qr_svg_cmd(payload: String) -> Result<String, String> {
 pub async fn probe_services_cmd(
     runtime: State<'_, AppRuntime>,
 ) -> Result<Vec<ServiceProbeResult>, String> {
-    let connected = runtime.state.read().await.status == ConnectionStatus::Connected;
-    let proxy_port = if connected {
-        Some(DEFAULT_MIXED_PORT)
-    } else {
-        None
-    };
+    let proxy_port = runtime.state.read().await.mixed_port;
     Ok(probe_service_pulse(proxy_port).await)
 }
 
@@ -1035,12 +1032,7 @@ pub async fn probe_services_cmd(
 pub async fn check_exit_ip_cmd(
     runtime: State<'_, AppRuntime>,
 ) -> Result<ExitCheckReport, String> {
-    let connected = runtime.state.read().await.status == ConnectionStatus::Connected;
-    let proxy_port = if connected {
-        Some(DEFAULT_MIXED_PORT)
-    } else {
-        None
-    };
+    let proxy_port = runtime.state.read().await.mixed_port;
     Ok(check_exit_ip(proxy_port).await)
 }
 

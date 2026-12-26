@@ -227,7 +227,12 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                 });
             }
             TRAY_COPY_PROXY_ID => {
-                let _ = commands::copy_terminal_proxy(Some("powershell".to_owned()));
+                let handle = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = commands::copy_terminal_proxy(
+                        Some("powershell".to_owned()), handle.state::<AppRuntime>()
+                    ).await;
+                });
             }
             TRAY_EXIT_ID => {
                 let runtime = app.state::<AppRuntime>().inner().clone();

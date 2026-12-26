@@ -13,6 +13,7 @@
   }
 
   interface Props {
+    mixedPort?: number | null;
     servers: ServerItemDto[];
     animate: boolean;
     onClose: () => void;
@@ -26,6 +27,7 @@
   }
 
   let {
+    mixedPort,
     servers,
     animate,
     onClose,
@@ -49,7 +51,7 @@
   let allItems = $derived.by((): CommandItem[] => {
     const actions: CommandItem[] = [
       { id: 'mode:tun', group: 'Режим', label: 'Переключить на TUN', hint: 'Весь ПК', run: () => onSetMode('tun') },
-      { id: 'mode:proxy', group: 'Режим', label: 'Переключить на Системный прокси', hint: '7897', run: () => onSetMode('proxy') },
+      { id: 'mode:proxy', group: 'Режим', label: 'Переключить на Системный прокси', hint: mixedPort ? String(mixedPort) : 'Авто', run: () => onSetMode('proxy') },
       { id: 'mode:local', group: 'Режим', label: 'Переключить на Авто / Локальный', run: () => onSetMode('local') },
       { id: 'act:ping', group: 'Действия', label: 'Запустить параллельный пинг', hint: 'Real Delay', run: onPingAll },
       { id: 'act:oled', group: 'Тема', label: 'Переключить OLED Чёрный', run: onToggleOled },

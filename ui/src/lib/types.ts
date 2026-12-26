@@ -31,6 +31,7 @@ export interface AppSnapshot {
   speed_history: SpeedPoint[];
   to_tray: boolean;
   can_install_service?: boolean;
+  mixed_port?: number | null;
   service_available: boolean;
   is_elevated: boolean;
   status_message: string | null;

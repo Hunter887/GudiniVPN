@@ -87,16 +87,11 @@ end;
 procedure CurUninstallStepChanged(Step: TUninstallStep);
 var
   Value: String;
-  ProxyServer: String;
 begin
   if Step = usUninstall then
   begin
     if RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'Gudini', Value) then
       if CompareText(Value, '"' + ExpandConstant('{app}\Gudini.exe') + '" --startup') = 0 then
         RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'Gudini');
-
-    if RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Internet Settings', 'ProxyServer', ProxyServer) then
-      if Pos('127.0.0.1:7897', ProxyServer) > 0 then
-        RegWriteDWordValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Internet Settings', 'ProxyEnable', 0);
   end;
 end;

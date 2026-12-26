@@ -331,6 +331,7 @@ export const api = {
     mockState.snapshot = {
       ...mockState.snapshot,
       status: 'connected',
+      mixed_port: 7897,
       connected_since_ms: Date.now(),
       status_message: null,
     };
@@ -342,6 +343,7 @@ export const api = {
     mockState.snapshot = {
       ...mockState.snapshot,
       status: 'disconnected',
+      mixed_port: null,
       connected_since_ms: null,
       speed_history: Array.from({ length: 32 }, (_, i) => ({
         timestamp_ms: Date.now() - (32 - i) * 1000,
@@ -415,7 +417,8 @@ export const api = {
     isTauriRuntime() ? call<ClipboardCandidate | null>('check_clipboard_import') : null,
   copyTerminalProxy: async (shell: 'powershell' | 'cmd' | 'bash' | 'git'): Promise<string> => {
     if (isTauriRuntime()) return call<string>('copy_terminal_proxy', { shell });
-    const text = `$env:HTTP_PROXY="http://127.0.0.1:7897"`;
+    if (!mockState.snapshot.mixed_port) throw new Error('Сначала подключитесь к серверу Gudini.');
+    const text = '$env:HTTP_PROXY="http://127.0.0.1:' + mockState.snapshot.mixed_port + '"';
     void navigator.clipboard?.writeText(text);
     return text;
   },
