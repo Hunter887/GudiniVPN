@@ -84,7 +84,7 @@
   {:else if offer}
     <p class="mt-4 text-[13px] leading-relaxed">
       После загрузки Gudini отключит VPN, установит обновление и перезапустится.
-      {offer.portable ? 'Папка Data сохранится.' : 'Windows запросит разрешение на установку.'}
+      {#if !offer.portable}Windows запросит разрешение на установку.{/if}
     </p>
   {/if}
   {#if !busy}
