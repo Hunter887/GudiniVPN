@@ -40,7 +40,7 @@ cargo build --release --workspace
 Для создания Portable ZIP, архива ядер, двух установщиков и `SHA256SUMS.txt`:
 
 ```powershell
-./release.ps1 -Version 2.0.4
+./release.ps1 -Version 2.0.5
 ```
 
 ## Установка в Windows 10 и 11 x64

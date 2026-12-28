@@ -1220,7 +1220,7 @@ dependencies = [
 
 [[package]]
 name = "gudini-app"
-version = "2.0.4"
+version = "2.0.5"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1241,7 +1241,7 @@ dependencies = [
 
 [[package]]
 name = "gudini-core"
-version = "2.0.4"
+version = "2.0.5"
 dependencies = [
  "base64 0.22.1",
  "percent-encoding",
@@ -1262,7 +1262,7 @@ dependencies = [
 
 [[package]]
 name = "gudini-service"
-version = "2.0.4"
+version = "2.0.5"
 dependencies = [
  "anyhow",
  "gudini-core",
