@@ -9,6 +9,13 @@
   let modal: HTMLDialogElement;
   let offer = $state<Offer | null>(null);
   let progress = $state(0);
+  let speed = $state<number | null>(null);
+  const decimal = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 });
+  function formatRate(bytes: number) {
+    if (bytes >= 1048576) return decimal.format(bytes / 1048576) + ' МБ/с';
+    if (bytes >= 1024) return decimal.format(bytes / 1024) + ' КБ/с';
+    return bytes + ' Б/с';
+  }
   let busy = $state(false);
   let checking = $state(false);
   let manual = false;
@@ -39,10 +46,14 @@
     if (!offer || busy) return;
     busy = true;
     progress = 0;
+    speed = null;
     error = '';
     let stop: (() => void) | undefined;
     try {
-      stop = await listen<number>('update-progress', e => progress = e.payload);
+      stop = await listen<{ percent: number; bytes_per_second: number }>('update-progress', ({ payload }) => {
+        progress = payload.percent;
+        speed = payload.bytes_per_second;
+      });
       await invoke('install_app_update', { version: offer.version });
     } catch (e) {
       busy = false;
@@ -72,7 +83,15 @@
       <h2 id="update-heading" class="font-display text-[15px] font-semibold">
         {error ? 'Обновление не завершено' : checking ? 'Проверяем обновления…' : busy ? (progress === 100 ? 'Подготовка установки…' : 'Загружаем обновление') : offer ? 'Доступно обновление' : 'У вас последняя версия'}
       </h2>
-      <p class="mt-1 text-[12px]">Gudini {version}{#if offer} → {offer.version} · {(offer.size / 1048576).toFixed(1)} МБ{/if}</p>
+      <p class="meta mt-1 text-[12px]">
+        <span>Gudini {version}{#if offer} → {offer.version}{/if}</span>
+        {#if offer}
+          <span>· {decimal.format(offer.size / 1048576)} МБ</span>
+          {#if busy && progress < 100}
+            <strong>↓ {speed === null ? '…' : formatRate(speed)}</strong>
+          {/if}
+        {/if}
+      </p>
     </div>
   </div>
   {#if error}
@@ -100,11 +119,16 @@
 </dialog>
 
 <style>
-  dialog { margin: auto; width: min(390px, 92vw); border-radius: 22px; background: var(--surface-elevated); color: var(--text-primary); padding: 21px; border: 1px solid var(--surface-hairline); box-shadow: 0 20px 60px #0005; }
+  dialog { margin: auto; width: min(420px, 94vw); border-radius: 22px; background: var(--surface-elevated); color: var(--text-primary); padding: 21px; border: 1px solid var(--surface-hairline); box-shadow: 0 20px 60px #0005; }
   dialog::backdrop { background: #07041299; }
   .badge { display: grid; place-items: center; flex: none; width: 42px; height: 42px; border-radius: 14px; color: var(--accent-strong); background: var(--surface-hover); }
   p { color: var(--text-secondary); overflow-wrap: anywhere; }
-  progress { flex: 1; accent-color: var(--accent-strong); }
+  .meta { display: flex; flex-wrap: wrap; gap: 2px 6px; font-variant-numeric: tabular-nums; }
+  .meta > * { white-space: nowrap; }
+  .meta strong { color: var(--accent-strong); }
+  progress { flex: 1; min-width: 0; height: 7px; appearance: none; border-radius: 6px; overflow: hidden; }
+  progress::-webkit-progress-bar { background: var(--surface-hairline); }
+  progress::-webkit-progress-value { background: var(--accent-strong); border-radius: 6px; }
   button { padding: 9px 14px; border-radius: 12px; font-size: 13px; font-weight: 600; background: var(--surface-hover); }
   button:hover { filter: brightness(1.15); }
   .primary { background: var(--accent-strong); color: var(--surface-bg); }

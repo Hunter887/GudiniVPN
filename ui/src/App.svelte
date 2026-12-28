@@ -269,7 +269,10 @@
   }
 
   async function pingServer(server: ServerItemDto) {
-    const { results } = await api.pingAllServers(server);
+    const { results } = await api.pingAllServers(server).catch(() => {
+      notify('Не удалось измерить пинг');
+      return { results: [] };
+    });
     const result = results.find(r => r.index === server.index);
     if (!result || pinging) return;
     servers = servers.map(s =>

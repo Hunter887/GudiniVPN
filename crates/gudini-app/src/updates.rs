@@ -207,11 +207,25 @@ pub async fn check_app_update(manual: bool) -> Result<Option<Offer>, String> {
     })
 }
 
+#[derive(Clone, Copy, Serialize)]
+struct DownloadProgress {
+    percent: u64,
+    bytes_per_second: u64,
+}
+
+fn sample(received: u64, total: u64, previous: u64, elapsed: Duration) -> DownloadProgress {
+    DownloadProgress {
+        percent: (received * 100 / total).min(99),
+        bytes_per_second: ((received - previous) as f64 / elapsed.as_secs_f64().max(0.001)).round()
+            as u64,
+    }
+}
+
 async fn download(
     c: &Client,
     o: &Offer,
     path: &Path,
-    app: Option<&tauri::AppHandle>,
+    mut report: impl FnMut(DownloadProgress),
 ) -> Result<()> {
     let name = filename(&o.version, o.portable);
     let mut r = c
@@ -227,25 +241,41 @@ async fn download(
         .await?;
     let mut hash = Sha256::new();
     let mut count = 0;
-    let mut pct = 0;
-    while let Some(chunk) = r.chunk().await? {
+    let mut previous = 0;
+    let mut last = tokio::time::Instant::now();
+    let period = Duration::from_millis(500);
+    let mut ticks = tokio::time::interval_at(last + period, period);
+    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        // Keep the pending read alive across ticks, including stalled transfers.
+        let read = r.chunk();
+        tokio::pin!(read);
+        let chunk = loop {
+            tokio::select! {
+                chunk = &mut read => break chunk?,
+                _ = ticks.tick() => {
+                    let now = tokio::time::Instant::now();
+                    report(sample(count, o.size, previous, now - last));
+                    previous = count;
+                    last = now;
+                }
+            }
+        };
+        let Some(chunk) = chunk else { break };
         count += chunk.len() as u64;
         ensure!(count <= o.size, "Файл больше ожидаемого");
         hash.update(&chunk);
         file.write_all(&chunk).await?;
-        let progress = count * 100 / o.size;
-        if progress > pct {
-            pct = progress;
-            if let Some(h) = app {
-                let _ = h.emit("update-progress", pct);
-            }
-        }
     }
     file.sync_all().await?;
     ensure!(
         count == o.size && format!("{:x}", hash.finalize()) == o.hash,
         "Не совпадает размер или SHA-256. Установка отменена."
     );
+    report(DownloadProgress {
+        percent: 100,
+        bytes_per_second: 0,
+    });
     Ok(())
 }
 
@@ -323,9 +353,11 @@ pub async fn install_app_update(
         } else {
             "setup.exe"
         });
-        download(&c, &o, &file, Some(&app))
-            .await
-            .context("Ошибка загрузки или проверки обновления")?;
+        download(&c, &o, &file, |progress| {
+            let _ = app.emit("update-progress", progress);
+        })
+        .await
+        .context("Ошибка загрузки или проверки обновления")?;
         launch(&o, &dir).await?;
         runtime.disconnect().await;
         app.exit(0);
@@ -348,6 +380,20 @@ pub async fn install_app_update(
 mod tests {
     use super::*;
     #[test]
+    fn download_speed_uses_interval_bytes_and_actual_time() {
+        let p = sample(3000, 10000, 2000, Duration::from_millis(500));
+        assert_eq!((p.percent, p.bytes_per_second), (30, 2000));
+        assert_eq!(
+            sample(3000, 10000, 3000, Duration::from_secs(2)).bytes_per_second,
+            0
+        );
+        assert_eq!(
+            sample(10000, 10000, 3000, Duration::from_secs(1)).percent,
+            99
+        );
+    }
+
+    #[test]
     fn stable_versions_only() {
         assert!(number("2.0.10").unwrap() > number("2.0.9").unwrap());
         for bad in ["2.0", "2.1.1.0", "2.0.2-beta", "2.0.1/../", "02.1.2"] {
@@ -366,7 +412,15 @@ mod tests {
             let b = lookup(&c, portable, true, "2.0.0").await.unwrap().unwrap();
             assert_eq!((&o.version, o.size, &o.hash), (&b.version, b.size, &b.hash));
             let path = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
-            download(&c, &o, &path, None).await.unwrap();
+            let mut last = 0;
+            download(&c, &o, &path, |p| {
+                assert!(p.percent >= last);
+                last = p.percent;
+                println!("{}% {} B/s", p.percent, p.bytes_per_second);
+            })
+            .await
+            .unwrap();
+            assert_eq!(last, 100);
             fs::remove_file(path).await.unwrap();
         }
     }
