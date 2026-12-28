@@ -115,14 +115,30 @@ partial class Gudini {
     }
    }
   }
-  static void Install(string setup,string root,Version version){
+  // The v2 system service must be installed in Program Files, never in the v1 user directory.
+  static ProcessStartInfo InstallerStart(string setup,string root,Version version){
+   bool migrate=version.Major>=2;
+   string args="/SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART";
+   if(!migrate)args+=" /DIR=\""+root+"\"";
+   else if(File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),"Gudini.lnk")))
+    args+=" /TASKS=desktopicon";
+   return new ProcessStartInfo(setup,args){
+    WorkingDirectory=Path.GetDirectoryName(setup),UseShellExecute=migrate,Verb=migrate?"runas":""};
+  }
+  static string InstalledExe(string root,Version version){
+   if(version.Major>=2)root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"Gudini");
+   return Path.Combine(root,"Gudini.exe");
+  }
+  static string Install(string setup,string root,Version version){
    if(VersionOf(setup)!=version)throw new InvalidDataException();
-   var start=new ProcessStartInfo(setup,"/SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=\""+root+"\""){
-    WorkingDirectory=Path.GetDirectoryName(setup),UseShellExecute=false};
-   using(var installer=Process.Start(start)){
+   using(var installer=Process.Start(InstallerStart(setup,root,version))){
+    if(installer==null)throw new IOException();
     installer.WaitForExit();
-    if(installer.ExitCode!=0||VersionOf(Path.Combine(root,"Gudini.exe"))!=version)throw new IOException();
+    if(installer.ExitCode!=0)throw new IOException("setup exit "+installer.ExitCode);
    }
+   string exe=InstalledExe(root,version);
+   if(VersionOf(exe)!=version)throw new InvalidDataException();
+   return exe;
   }
   public static int Run(string[] args){
    var dir=new DirectoryInfo(AppDomain.CurrentDomain.BaseDirectory);
@@ -145,17 +161,24 @@ partial class Gudini {
 #if PORTABLE
      Portable(stream,dir.FullName,root,version);
 #else
-     Install(package,root,version);
+     exe=Install(package,root,version);
 #endif
      installed=true;
     }
    }catch(Exception e){
     Failure("Установка обновления",e);
-    MessageBox.Show("Не удалось установить обновление. Проверьте права на папку Gudini и закройте другие копии программы.","Gudini",MessageBoxButton.OK,MessageBoxImage.Warning);
+    if(e is System.ComponentModel.Win32Exception && ((System.ComponentModel.Win32Exception)e).NativeErrorCode==1223)
+     MessageBox.Show("Установка отменена. Для установки службы Gudini подтвердите запрос Windows.","Gudini");
+    else if(!ZipEdition && version.Major>=2)
+     MessageBox.Show("Не удалось установить Gudini в Program Files. Запустите setup.exe из релиза вручную и подтвердите запрос Windows.","Gudini",MessageBoxButton.OK,MessageBoxImage.Warning);
+    else MessageBox.Show("Не удалось установить обновление. Проверьте права на папку Gudini и закройте другие копии программы.","Gudini",MessageBoxButton.OK,MessageBoxImage.Warning);
     if(e.Message=="rollback")return 4;
    }
    try{
-    Process.Start(new ProcessStartInfo(exe,"--updated "+dir.Name){WorkingDirectory=root,UseShellExecute=false});
+    bool migrated=installed&&!ZipEdition&&version.Major>=2;
+    Process.Start(new ProcessStartInfo(exe,migrated?"":"--updated "+dir.Name){
+     WorkingDirectory=Path.GetDirectoryName(exe),UseShellExecute=false});
+    if(migrated)CleanDownload(dir.FullName);
     return installed?0:1;
    }catch(Exception e){
     Failure("Запуск после обновления",e);MessageBox.Show("Запустите Gudini вручную.","Gudini");return 5;
