@@ -31,6 +31,7 @@ export interface AppSnapshot {
   speed_history: SpeedPoint[];
   to_tray: boolean;
   can_install_service?: boolean;
+  lite_recommended?: boolean;
   mixed_port?: number | null;
   service_available: boolean;
   is_elevated: boolean;
@@ -89,6 +90,7 @@ export interface Preferences {
   Black: boolean;
   Cards: boolean;
   Animate: boolean;
+  PerformanceMode?: 'auto' | 'lite' | 'full';
   Transparency: number;
   PingMethod: number;
   Accent: string;

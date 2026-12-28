@@ -540,3 +540,37 @@ body,
 .theme-light .thin-scroll::-webkit-scrollbar-thumb {
   background: rgba(20, 15, 42, 0.18);
 }
+
+/* Static, opaque surfaces avoid WebGL and backdrop compositing on low-memory PCs. */
+.gudini-root.lite { --surface-bg: #0c0b14; --well-bg: #13121d; }
+.gudini-root.lite.theme-light { --surface-bg: #f5f4fb; --well-bg: #e9e7f2; }
+.gudini-root.lite.theme-oled { --surface-bg: #000; }
+.lite *, .lite *::before, .lite *::after {
+  backdrop-filter: none !important;
+  animation: none !important;
+  transition: none !important;
+}
+.perf-option {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  padding: 6px;
+  border-radius: 999px;
+}
+.perf-option[aria-pressed="true"] { background: var(--accent); color: var(--accent-fg); }
+.lite-orb {
+  width: clamp(136px, calc(100vh - 420px), 184px);
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  color: var(--text-primary);
+  background: linear-gradient(150deg, var(--accent-soft), var(--surface-bg));
+  border: 2px solid var(--accent-border-strong);
+  border-radius: 50%;
+  box-shadow: 0 0 0 12px var(--surface-bg), 0 0 0 13px var(--accent-border), 0 0 0 25px var(--accent-soft);
+}
+.lite-orb.online { color: var(--accent-fg); background: var(--accent); }
+.lite-orb:hover, .lite-orb:focus-visible { border-color: var(--text-primary); }
+.lite-orb:disabled { opacity: .7; cursor: wait; }

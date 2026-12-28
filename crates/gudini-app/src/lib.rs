@@ -58,9 +58,14 @@ fn append_startup_log(message: &str) {
     }
 }
 
-fn apply_native_vibrancy(window: &tauri::WebviewWindow) {
+fn apply_native_vibrancy(window: &tauri::WebviewWindow, lite: bool) {
     #[cfg(target_os = "windows")]
     {
+        if lite {
+            let _ = window_vibrancy::clear_acrylic(window);
+            let _ = window_vibrancy::clear_mica(window);
+            return;
+        }
         if let Err(mica_err) = window_vibrancy::apply_mica(window, Some(true)) {
             warn!(error = %mica_err, "Mica недоступна, пробуем Acrylic");
             if let Err(acrylic_err) =
@@ -140,7 +145,11 @@ pub fn open_or_focus_main_window(app: &AppHandle) -> tauri::Result<()> {
             .additional_browser_args(WEBVIEW_LOW_MEM_ARGS)
             .build()?;
 
-    apply_native_vibrancy(&window);
+    let runtime = app.state::<AppRuntime>();
+    let lite = runtime.prefs.try_read().map(|p| {
+        p.PerformanceMode.is_lite(runtime.state.try_read().map(|s| s.lite_recommended).unwrap_or(true))
+    }).unwrap_or(true);
+    apply_native_vibrancy(&window, lite);
     apply_dwm_rounded_corners(&window);
     if let Some(runtime) = app.try_state::<AppRuntime>() {
         sync_runtime_icons(app, runtime.inner());

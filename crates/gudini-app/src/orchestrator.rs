@@ -104,7 +104,7 @@ async fn wait_for_local_proxy(api: &ClashApiClient, port: u16) -> Result<()> {
     // Loopback only. No external website or tunnel probe during startup.
     tokio::time::timeout(Duration::from_secs(8), async {
         loop {
-            if api.fetch_connections().await.is_ok()
+            if api.fetch_totals().await.is_ok()
                 && tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).await.is_ok()
             {
                 return;
@@ -116,6 +116,24 @@ async fn wait_for_local_proxy(api: &ClashApiClient, port: u16) -> Result<()> {
     .map_err(|_| GudiniError::CoreLaunch(format!(
         "Локальный прокси Gudini не запустился на порту {port}. Повторите подключение."
     )))
+}
+
+fn low_memory(total: u64) -> bool {
+    total > 0 && total <= 8 * 1024 * 1024 * 1024
+}
+
+fn recommend_lite() -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+        // SAFETY: this structure contains integers only. Windows requires its size before filling it.
+        let mut info: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+        info.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+        if unsafe { GlobalMemoryStatusEx(&mut info) } != 0 {
+            return low_memory(info.ullTotalPhys);
+        }
+    }
+    false
 }
 
 fn detect_edition() -> Edition {
@@ -182,6 +200,7 @@ impl AppRuntime {
         };
 
         let mut core_state = CoreState {
+            lite_recommended: recommend_lite(),
             mode: prefs.Network.mode_label().to_owned(),
             to_tray: prefs.ToTray,
             #[cfg(windows)]
@@ -759,6 +778,7 @@ impl AppRuntime {
             let mut last_flush = Instant::now();
             let mut last_down = 0u64;
             let mut last_up = 0u64;
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             let mut last_sample_at: Option<Instant> = None;
             let mut last_icon_state: Option<([u8; 3], bool)> = None;
             let mut autopilot_tick: u64 = 0;
@@ -787,7 +807,7 @@ impl AppRuntime {
                     continue;
                 };
 
-                match api.fetch_connections().await {
+                match api.fetch_totals().await {
                     Ok(snap) => {
                         let now = Instant::now();
                         let elapsed_ms = last_sample_at
@@ -823,16 +843,18 @@ impl AppRuntime {
                             last_flush = now;
                         }
 
+                        let visible = app_handle.get_webview_window("main")
+                            .is_some_and(|w| !w.is_minimized().unwrap_or(false));
                         let snapshot = {
                             let mut st = self.state.write().await;
                             st.down_total_bytes = snap.download_total;
                             st.up_total_bytes = snap.upload_total;
                             st.speed_history.push(point);
-                            st.snapshot()
+                            visible.then(|| st.snapshot())
                         };
 
                         // Zero-RAM: отправляем событие ТОЛЬКО если окно реально существует.
-                        if app_handle.get_webview_window("main").is_some() {
+                        if let Some(snapshot) = snapshot {
                             let _ = app_handle.emit("telemetry-tick", &snapshot);
                         }
 
@@ -939,8 +961,16 @@ impl AppRuntime {
 }
 
 #[cfg(test)]
-mod port_tests {
+mod tests {
     use super::*;
+
+    #[test]
+    fn lite_threshold_accounts_for_reserved_ram() {
+        assert!(!low_memory(0));
+        assert!(low_memory(7600 * 1024 * 1024));
+        assert!(low_memory(8 << 30));
+        assert!(!low_memory(16 << 30));
+    }
 
     #[test]
     fn occupied_port_is_not_reused_or_closed() {

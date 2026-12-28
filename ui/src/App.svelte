@@ -84,9 +84,14 @@
   let busy = $state(false);
   let pinging = $state(false);
   let nowMs = $state(Date.now());
+  let timerActive = $derived(snapshot.status === 'connected');
 
   let accentHue = $derived(resolveAccentHue(prefs?.Accent ?? 'lavender', snapshot));
-  let animate = $derived(prefs?.Animate ?? true);
+  let lite = $derived(
+    prefs?.PerformanceMode === 'lite' ||
+      ((prefs?.PerformanceMode ?? 'auto') === 'auto' && Boolean(snapshot.lite_recommended)),
+  );
+  let animate = $derived(Boolean(prefs?.Animate) && !lite);
   let rootThemeClass = $derived(
     prefs?.Light ? 'theme-light' : prefs?.Black ? 'theme-oled' : '',
   );
@@ -97,7 +102,7 @@
         ? 'is-connecting'
         : '',
   );
-  let animateClass = $derived(prefs && !prefs.Animate ? 'no-animate' : '');
+  let animateClass = $derived(animate ? '' : 'no-animate');
 
   let activeServerLatency = $derived(
     servers.find((s) => s.active)?.latency_ms ?? snapshot.active_latency_ms ?? null,
@@ -300,12 +305,19 @@
   }
 
   async function handleUpdatePrefs(next: Preferences) {
+    const previous = prefs;
     prefs = next;
     try {
       await api.saveSettings(next);
+    } catch {
+      prefs = previous;
+      notify('Не удалось сохранить настройки');
+      return;
+    }
+    try {
       snapshot = await api.getSnapshot();
     } catch {
-      // ignore
+      // Telemetry will refresh the snapshot.
     }
   }
 
@@ -415,19 +427,20 @@
 
     (async () => {
       try {
-        const [snap, loadedPrefs, p, s, adv] = await Promise.all([
+        const [snap, loadedPrefs, p, s] = await Promise.all([
           api.getSnapshot(),
           api.getSettings(),
           api.getProfiles(),
           api.getServers(),
-          api.getAdvisorReport(),
         ]);
         if (!alive) return;
         snapshot = snap;
         prefs = loadedPrefs;
         profiles = p;
         servers = s;
-        advisorReport = adv;
+        void api.getAdvisorReport().then((report) => {
+          if (alive) advisorReport = report;
+        }).catch(() => {});
         const initialClip = await api.checkClipboard();
         clipboardCandidate =
           initialClip && initialClip.raw !== dismissedClipboardRaw ? initialClip : null;
@@ -445,17 +458,19 @@
       });
     })();
 
-    const ticker = setInterval(() => {
-      nowMs = Date.now();
-    }, 1000);
-
     return () => {
       alive = false;
-      clearInterval(ticker);
       unlistenTelemetry?.();
       unlistenClipboard?.();
       assetCache.revokeAll();
     };
+  });
+
+  $effect(() => {
+    if (!timerActive) return;
+    nowMs = Date.now();
+    const ticker = setInterval(() => { if (!document.hidden) nowMs = Date.now(); }, 1000);
+    return () => clearInterval(ticker);
   });
 
   $effect(() => {
@@ -474,24 +489,26 @@
 <svelte:window onkeydown={handleGlobalKeydown} />
 
 <div
-  class="gudini-root relative flex h-full flex-col overflow-hidden rounded-[8px] {rootThemeClass} {stateClass} {animateClass}"
+  class="gudini-root relative flex h-full flex-col overflow-hidden rounded-[8px] {rootThemeClass} {stateClass} {animateClass} {lite ? 'lite' : ''}"
   style:--accent-hue={accentHue}
   style:background-color="var(--surface-bg)"
 >
-  <CosmosBackdrop
-    {accentHue}
-    status={snapshot.status}
-    {animate}
-    isLight={Boolean(prefs?.Light && !prefs?.Black)}
-    isOled={Boolean(prefs?.Black && !prefs?.Light)}
-    {proMode}
-  />
-  <FestiveOverlay enabled={prefs?.Art ?? false} {animate} isLight={Boolean(prefs?.Light && !prefs?.Black)} />
-  <AutopilotWarpOverlay
-    triggerKey={autopilotBurstKey}
-    {animate}
-    isLight={Boolean(prefs?.Light && !prefs?.Black)}
-  />
+  {#if prefs && !lite}
+    <CosmosBackdrop
+      {accentHue}
+      status={snapshot.status}
+      {animate}
+      isLight={Boolean(prefs?.Light && !prefs?.Black)}
+      isOled={Boolean(prefs?.Black && !prefs?.Light)}
+      {proMode}
+    />
+    <FestiveOverlay enabled={prefs?.Art ?? false} {animate} isLight={Boolean(prefs?.Light && !prefs?.Black)} />
+    <AutopilotWarpOverlay
+      triggerKey={autopilotBurstKey}
+      {animate}
+      isLight={Boolean(prefs?.Light && !prefs?.Black)}
+    />
+  {/if}
 
   <Titlebar
     status={snapshot.status}
@@ -505,6 +522,7 @@
   <div class="relative z-10 flex min-h-0 flex-1 overflow-hidden">
     <div class={proMode ? 'w-[350px] shrink-0' : 'w-full'}>
       <CompactPane
+        {lite}
         {snapshot}
         {prefs}
         {servers}
@@ -538,6 +556,7 @@
         class="flex min-w-0 flex-1"
       >
         <ProTabs
+          {lite}
           mixedPort={snapshot.mixed_port}
           {activeTab}
           onSelectTab={(t) => (activeTab = t)}

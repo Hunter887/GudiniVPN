@@ -437,7 +437,16 @@ pub async fn save_settings(
         st.to_tray = settings.ToTray;
         st.mode = settings.Network.mode_label().to_owned();
     }
+    let recommended = runtime.state.read().await.lite_recommended;
+    let lite = settings.PerformanceMode.is_lite(recommended);
+    let was_lite = runtime.prefs.read().await.PerformanceMode.is_lite(recommended);
     *runtime.prefs.write().await = settings;
+    if lite != was_lite {
+        use tauri::Manager;
+        if let Some(window) = app.get_webview_window("main") {
+            crate::apply_native_vibrancy(&window, lite);
+        }
+    }
     crate::sync_runtime_icons(&app, runtime.inner());
     Ok(())
 }

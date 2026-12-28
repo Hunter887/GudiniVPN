@@ -36,6 +36,7 @@
   } from '../lib/types';
 
   interface Props {
+    lite: boolean;
     mixedPort?: number | null;
     activeTab: ProTab;
     onSelectTab: (tab: ProTab) => void;
@@ -92,6 +93,7 @@
   }
 
   let {
+    lite,
     mixedPort,
     activeTab,
     onSelectTab,
@@ -1383,6 +1385,26 @@
               {/if}
 
               <div class="flex flex-col divide-y divide-[var(--surface-hairline)] pt-0.5">
+                <div class="flex flex-col gap-2 py-3">
+                  <div class="flex items-center justify-between gap-2">
+                    <p class="text-[12.5px] font-medium text-[var(--text-primary)]">Производительность</p>
+                    <span class="text-[11px] text-[var(--accent-strong)]">{lite ? 'Lite' : 'Полный режим'}</span>
+                  </div>
+                  <div role="group" aria-label="Производительность" class="seg-track grid grid-cols-3 rounded-full p-0.5">
+                    {#each ['auto', 'lite', 'full'] as mode, i}
+                      <button
+                        type="button"
+                        class="perf-option"
+                        aria-pressed={(prefs.PerformanceMode ?? 'auto') === mode}
+                        onclick={() => patchPrefs((p) => (p.PerformanceMode = mode as Preferences['PerformanceMode']))}
+                      >{['Авто', 'Lite', 'Полный'][i]}</button>
+                    {/each}
+                  </div>
+                  <p class="text-[11px] leading-relaxed text-[var(--text-muted)]">
+                    Авто включает Lite при 8 ГБ оперативной памяти или меньше. Lite отключает 3D, размытие и анимации.
+                  </p>
+                </div>
+                {#if !lite}
                 <div class="setting-row">
                   <div>
                     <p class="text-[12.5px] font-medium text-[var(--text-primary)]">Анимации и 3D-сфера</p>
@@ -1413,6 +1435,7 @@
                   ><span class="ios-switch-thumb"></span></button>
                 </div>
 
+                {/if}
                 <div class="setting-row">
                   <div>
                     <p class="text-[12.5px] font-medium text-[var(--text-primary)]">Палитра команд Ctrl+K</p>

@@ -321,6 +321,25 @@ impl NetworkOptions {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PerformanceMode {
+    #[default]
+    Auto,
+    Lite,
+    Full,
+}
+
+impl PerformanceMode {
+    pub fn is_lite(self, recommended: bool) -> bool {
+        match self {
+            Self::Auto => recommended,
+            Self::Lite => true,
+            Self::Full => false,
+        }
+    }
+}
+
 /// Полная схема `settings.json`, совместимая с GudiniVPN 1.8.3.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[allow(non_snake_case)]
@@ -349,6 +368,8 @@ pub struct Preferences {
     pub Cards: bool,
     #[serde(default = "default_true")]
     pub Animate: bool,
+    #[serde(default)]
+    pub PerformanceMode: PerformanceMode,
     #[serde(default = "default_transparency")]
     pub Transparency: i32,
     #[serde(default = "default_ping_method")]
@@ -398,6 +419,7 @@ impl Default for Preferences {
             Black: false,
             Cards: false,
             Animate: true,
+            PerformanceMode: PerformanceMode::Auto,
             Transparency: default_transparency(),
             PingMethod: default_ping_method(),
             Accent: default_accent(),
@@ -872,6 +894,15 @@ mod tests {
     }
 
     #[test]
+    fn performance_mode_respects_manual_selection() {
+        let prefs: Preferences = serde_json::from_str("{}").unwrap();
+        assert!(prefs.PerformanceMode.is_lite(true));
+        assert!(!prefs.PerformanceMode.is_lite(false));
+        assert!(PerformanceMode::Lite.is_lite(false));
+        assert!(!PerformanceMode::Full.is_lite(true));
+    }
+
+    #[test]
     fn settings_json_round_trip() {
         let dir = std::env::temp_dir().join(format!("gudini-cfg-test-{}", Uuid::new_v4().simple()));
         let path = dir.join("settings.json");
@@ -879,6 +910,7 @@ mod tests {
         prefs.Compact = true;
         prefs.Flags = false;
         prefs.ToTray = false;
+        prefs.PerformanceMode = PerformanceMode::Lite;
         prefs.PingMethod = 2;
         save_preferences(&path, &prefs).expect("save");
         let restored = load_preferences(&path, false).expect("load");

@@ -43,6 +43,15 @@ pub struct ClashConnectionsSnapshot {
     pub connections: Option<Vec<ClashFlow>>,
 }
 
+// The one-second speed sampler needs only counters, not every active flow.
+#[derive(Deserialize)]
+pub struct TrafficTotals {
+    #[serde(rename = "downloadTotal")]
+    pub download_total: u64,
+    #[serde(rename = "uploadTotal")]
+    pub upload_total: u64,
+}
+
 #[derive(Clone)]
 pub struct ClashApiClient {
     base_url: String,
@@ -65,6 +74,14 @@ impl ClashApiClient {
     }
 
     pub async fn fetch_connections(&self) -> Result<ClashConnectionsSnapshot> {
+        self.connections_response().await
+    }
+
+    pub async fn fetch_totals(&self) -> Result<TrafficTotals> {
+        self.connections_response().await
+    }
+
+    async fn connections_response<T: serde::de::DeserializeOwned>(&self) -> Result<T> {
         let url = format!("{}/connections", self.base_url);
         let resp = self
             .http
@@ -79,7 +96,7 @@ impl ClashApiClient {
                 resp.status().as_u16()
             )));
         }
-        resp.json::<ClashConnectionsSnapshot>()
+        resp.json::<T>()
             .await
             .map_err(|e| GudiniError::Format(format!("Ошибка разбора ответа Clash API: {e}")))
     }
@@ -158,7 +175,10 @@ mod tests {
                 "upload": 300
             }]
         }"#;
+        let totals: TrafficTotals = serde_json::from_str(raw).unwrap();
         let snap: ClashConnectionsSnapshot = serde_json::from_str(raw).expect("clash json");
+        assert_eq!(totals.download_total, snap.download_total);
+        assert_eq!(totals.upload_total, snap.upload_total);
         assert_eq!(snap.download_total, 2048);
         assert_eq!(snap.upload_total, 1024);
         assert_eq!(snap.connections.as_ref().expect("flows").len(), 1);

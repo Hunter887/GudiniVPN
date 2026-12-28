@@ -15,6 +15,7 @@
   } from '../lib/types';
 
   interface Props {
+    lite: boolean;
     snapshot: AppSnapshot;
     prefs: Preferences | null;
     servers: ServerItemDto[];
@@ -39,6 +40,7 @@
   }
 
   let {
+    lite,
     snapshot,
     prefs,
     servers,
@@ -64,7 +66,7 @@
 
   let sheetOpen = $state(false);
 
-  let animate = $derived(prefs?.Animate ?? true);
+  let animate = $derived(Boolean(prefs?.Animate) && !lite);
   let isConnected = $derived(snapshot.status === 'connected');
   let lastPoint = $derived(snapshot.speed_history[snapshot.speed_history.length - 1]);
   let downBps = $derived(lastPoint?.down_bps ?? 0);
@@ -179,16 +181,32 @@
       {/if}
     </div>
 
-    <!-- Крупная живая 3D GLSL-сфера с гравитационными орбитами -->
-    <ShaderOrb
-      status={snapshot.status}
-      {accentHue}
-      {trafficIntensity}
-      {animate}
-      {busy}
-      {isLight}
-      onClick={onToggleConnection}
-    />
+    {#if !prefs || lite}
+      <div class="grid h-[clamp(196px,calc(100vh-360px),276px)] w-[276px] place-items-center">
+        <button
+          type="button"
+          class="lite-orb {isConnected ? 'online' : ''}"
+          disabled={busy || !prefs}
+          aria-label={isConnected ? 'Отключить' : 'Подключить'}
+          onclick={onToggleConnection}
+        >
+          <svg width="84" height="84" viewBox="0 0 64 64" fill="none" stroke="currentColor"
+            stroke-width="4.5" stroke-linecap="round" aria-hidden="true">
+            <path d="M32 6v24M18 15a23 23 0 1 0 28 0" />
+          </svg>
+        </button>
+      </div>
+    {:else}
+      <ShaderOrb
+        status={snapshot.status}
+        {accentHue}
+        {trafficIntensity}
+        {animate}
+        {busy}
+        {isLight}
+        onClick={onToggleConnection}
+      />
+    {/if}
 
     <!-- Журнальная типографика текущей страны -->
     <div class="flex flex-col items-center gap-1">
@@ -257,9 +275,11 @@
       </div>
     </div>
 
-    <div class="relative -mx-0.5">
-      <Sparkline points={snapshot.speed_history} connected={isConnected} />
-    </div>
+    {#if !lite || isConnected}
+      <div class="relative -mx-0.5">
+        <Sparkline points={snapshot.speed_history} connected={isConnected} />
+      </div>
+    {/if}
 
     <!-- Одна парящая капсула (Floating Dock в стиле visionOS) -->
     <div class="flex justify-center px-5 pt-1">
