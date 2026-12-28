@@ -1,5 +1,5 @@
 ﻿param(
-    [ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+$')] [string]$Version = "2.0.3",
+    [ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+$')] [string]$Version = "2.0.4",
     [switch]$SkipBuild,
     [switch]$SkipInstaller
 )

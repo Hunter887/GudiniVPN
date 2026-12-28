@@ -33,7 +33,7 @@
   } from './lib/types';
 
   const fallbackSnapshot: AppSnapshot = {
-    version: '2.0.3',
+    version: '2.0.4',
     status: 'disconnected',
     mode: 'TUN',
     active_server_name: null,
