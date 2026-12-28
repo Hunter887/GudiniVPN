@@ -46,6 +46,7 @@ Type: files; Name: "{app}\core\fonts\Manrope-*.ttf"
 Type: files; Name: "{app}\core\LICENSE-Manrope.txt"
 
 [Files]
+Source: "payload\VC_redist.x64.exe"; Flags: dontcopy noencryption nocompression
 Source: "payload\Gudini.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "payload\gudini-service.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\flags.bin"; DestDir: "{app}"; Flags: ignoreversion
@@ -62,6 +63,8 @@ Filename: "{app}\Gudini.exe"; Description: "Запустить Gudini"; Flags: p
 Filename: "{app}\gudini-service.exe"; Parameters: "--uninstall"; RunOnceId: "UninstallGudiniService"; Flags: runhidden waituntilterminated
 
 [Code]
+#include "VcRuntime.iss"
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ResultCode: Integer;
@@ -72,6 +75,8 @@ begin
     Result := 'Установите Gudini в защищённую папку Program Files.';
     exit;
   end;
+  Result := EnsureVcRuntime(NeedsRestart);
+  if Result <> '' then exit;
   Exec(ExpandConstant('{sys}\sc.exe'), 'stop GudiniVpnService', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;
 

@@ -106,6 +106,27 @@ try {
 }
 
 if (-not $SkipInstaller) {
+    # Pin Microsoft's offline x64 bundle. Never run the download on the build host.
+    $vcHash = '7ACA0477C32519E54D888102ECF02495C8C05F83D61858A73BF75958DDC29835'
+    $vcUrl = "https://download.visualstudio.microsoft.com/download/pr/c5d455ba-0384-409f-a5c4-c8faba4b0205/$vcHash/VC_redist.x64.exe"
+    $vcFile = Join-Path $payloadDir 'VC_redist.x64.exe'
+    Invoke-WebRequest -Uri $vcUrl -OutFile $vcFile -UseBasicParsing
+    if ((Get-Sha256Lower $vcFile) -ne $vcHash) { throw 'VC_redist.x64.exe SHA-256 mismatch' }
+    $signature = Get-AuthenticodeSignature -LiteralPath $vcFile
+    if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '^CN=Microsoft Corporation,') {
+        throw 'Invalid Microsoft signature on VC_redist.x64.exe'
+    }
+
+    # Read the service PE linker version. Local and hosted MSVC toolsets can differ.
+    $pe = [IO.File]::ReadAllBytes($serviceExe)
+    $header = [BitConverter]::ToInt32($pe, 0x3c)
+    if ([BitConverter]::ToUInt32($pe, $header) -ne 0x4550 -or
+        [BitConverter]::ToUInt16($pe, $header + 4) -ne 0x8664) { throw 'Expected an x64 PE service' }
+    $vcMinor = $pe[$header + 27]
+    $bundle = (Get-Item -LiteralPath $vcFile).VersionInfo
+    if ($pe[$header + 26] -ne 14 -or $vcMinor -lt 10 -or $bundle.FileMajorPart -ne 14 -or $vcMinor -gt $bundle.FileMinorPart) {
+        throw 'Check VC++ runtime requirements and update the pinned Redistributable'
+    }
     Write-Host "==> Сборка установщика Inno Setup" -ForegroundColor Cyan
     $compiler = Join-Path $PSScriptRoot 'packaging\compiler\ISCC.exe'
     if (-not (Test-Path -LiteralPath $compiler)) {
@@ -114,7 +135,9 @@ if (-not $SkipInstaller) {
     if (-not (Test-Path -LiteralPath $compiler)) {
         $compiler = (Get-Command ISCC.exe -ErrorAction Stop).Source
     }
-    Invoke-Checked -FilePath $compiler -Arguments @('/Qp', "/DMyAppVersion=$Version", '.\packaging\Gudini.iss')
+    Invoke-Checked -FilePath $compiler -Arguments @('/Qp', "/DMyAppVersion=$Version",
+        "/DVCMinor=$vcMinor", "/DVCHash=$vcHash", "/DBundleMinor=$($bundle.FileMinorPart)",
+        "/DBundleBuild=$($bundle.FileBuildPart)", '.\packaging\Gudini.iss')
 }
 
 Write-Host "==> Генерация SHA256SUMS.txt" -ForegroundColor Cyan
