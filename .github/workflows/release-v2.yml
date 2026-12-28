@@ -104,20 +104,10 @@ jobs:
       - name: Package Portable ZIP and Inno Setup installer
         run: ./release.ps1 -Version "${{ steps.meta.outputs.version }}" -SkipBuild
 
-      - name: Verify installation on hosted Windows runner
+      - name: Verify offline installation, GUI startup and reinstall on hosted Windows
         if: runner.environment == 'github-hosted'
-        timeout-minutes: 3
-        run: |
-          $setup = 'release/Gudini-${{ steps.meta.outputs.version }}-Windows-x64/setup.exe'
-          $install = Start-Process -FilePath $setup -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru -Wait -WindowStyle Hidden
-          if ($install.ExitCode) { throw "setup failed: $($install.ExitCode)" }
-          $service = Get-Service GudiniVpnService
-          $service.WaitForStatus('Running', [TimeSpan]::FromSeconds(30))
-          foreach ($file in 'sing-box.exe','mihomo.exe','xray.exe','libcronet.dll','manifest.json') {
-            if (!(Test-Path "$env:ProgramFiles\Gudini\core\$file")) { throw "Missing $file" }
-          }
-          $service.Stop()
-          $service.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
+        timeout-minutes: 10
+        run: ./packaging/Test-Installation.ps1 -Folder 'release/Gudini-${{ steps.meta.outputs.version }}-Windows-x64'
 
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4
@@ -132,6 +122,7 @@ jobs:
         with:
           files: |
             release/Gudini-${{ steps.meta.outputs.version }}-Windows-x64/setup.exe
+            release/Gudini-${{ steps.meta.outputs.version }}-Windows-x64/setup-offline.exe
             release/Gudini-${{ steps.meta.outputs.version }}-Windows-x64/Gudini-${{ steps.meta.outputs.version }}-Portable-x64.zip
             release/Gudini-${{ steps.meta.outputs.version }}-Windows-x64/Gudini-${{ steps.meta.outputs.version }}-core-x64.zip
             release/Gudini-${{ steps.meta.outputs.version }}-Windows-x64/SHA256SUMS.txt

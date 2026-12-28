@@ -24,7 +24,7 @@ WizardStyle=modern
 SetupIconFile=..\Gudini.ico
 UninstallDisplayIcon={app}\Gudini.exe
 OutputDir=..\release\Gudini-{#MyAppVersion}-Windows-x64
-OutputBaseFilename=setup
+OutputBaseFilename={#SetupName}
 Compression=lzma2/normal
 SolidCompression=yes
 CloseApplications=yes
@@ -47,6 +47,7 @@ Type: files; Name: "{app}\core\LICENSE-Manrope.txt"
 
 [Files]
 Source: "payload\VC_redist.x64.exe"; Flags: dontcopy noencryption nocompression
+Source: "payload\{#WebFile}"; Flags: dontcopy noencryption nocompression
 Source: "payload\Gudini.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "payload\gudini-service.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\flags.bin"; DestDir: "{app}"; Flags: ignoreversion
@@ -64,6 +65,7 @@ Filename: "{app}\gudini-service.exe"; Parameters: "--uninstall"; RunOnceId: "Uni
 
 [Code]
 #include "VcRuntime.iss"
+#include "WebViewRuntime.iss"
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
@@ -76,6 +78,8 @@ begin
     exit;
   end;
   Result := EnsureVcRuntime(NeedsRestart);
+  if Result <> '' then exit;
+  Result := EnsureWebView(NeedsRestart);
   if Result <> '' then exit;
   Exec(ExpandConstant('{sys}\sc.exe'), 'stop GudiniVpnService', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;
