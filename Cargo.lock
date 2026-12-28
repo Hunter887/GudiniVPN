@@ -1220,12 +1220,15 @@ dependencies = [
 
 [[package]]
 name = "gudini-app"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "gudini-core",
+ "reqwest 0.12.28",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tauri",
  "tauri-build",
  "tokio",
@@ -1238,7 +1241,7 @@ dependencies = [
 
 [[package]]
 name = "gudini-core"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "base64 0.22.1",
  "percent-encoding",
@@ -1259,7 +1262,7 @@ dependencies = [
 
 [[package]]
 name = "gudini-service"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "anyhow",
  "gudini-core",

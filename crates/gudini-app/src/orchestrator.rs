@@ -136,7 +136,7 @@ fn recommend_lite() -> bool {
     false
 }
 
-fn detect_edition() -> Edition {
+pub(crate) fn detect_edition() -> Edition {
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
             && (dir.join("Data").is_dir() || dir.join(".portable").exists()) {

@@ -36,6 +36,7 @@
   } from '../lib/types';
 
   interface Props {
+    version: string;
     lite: boolean;
     mixedPort?: number | null;
     activeTab: ProTab;
@@ -93,6 +94,7 @@
   }
 
   let {
+    version,
     lite,
     mixedPort,
     activeTab,
@@ -1195,6 +1197,13 @@
         {:else}
           <!-- Система: Умный советник и Автопилот + 4 логические карточки -->
           {#if prefs}
+            <section class="settings-card flex items-center justify-between gap-3">
+              <div>
+                <h3 class="font-display text-[13.5px] font-semibold text-[var(--text-primary)]">Gudini {version}</h3>
+                <p class="text-xs text-[var(--text-secondary)]">Автоматическая проверка при запуске</p>
+              </div>
+              <button class="rounded-xl bg-[var(--surface-hover)] px-4 py-2 text-[13px] font-semibold text-[var(--accent-strong)]" onclick={() => window.dispatchEvent(new Event('gudini-check-update'))}>Проверить</button>
+            </section>
             <!-- Карточка 0: Умный советник и Автопилот -->
             <section class="settings-card settings-card-accent flex flex-col gap-3">
               <div class="flex flex-wrap items-center justify-between gap-2">

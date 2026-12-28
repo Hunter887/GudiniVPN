@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Версия релиза без префикса v (например, 2.0.1)'
+        description: 'Версия релиза без префикса v (например, 2.0.2)'
         required: false
-        default: '2.0.1'
+        default: '2.0.2'
         type: string
 
 permissions:

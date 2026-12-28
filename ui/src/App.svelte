@@ -6,6 +6,7 @@
   import CompactPane from './components/CompactPane.svelte';
   import CosmosBackdrop from './components/CosmosBackdrop.svelte';
   import FestiveOverlay from './components/FestiveOverlay.svelte';
+  import AppUpdate from './components/AppUpdate.svelte';
   import ProTabs from './components/ProTabs.svelte';
   import QrModal from './components/QrModal.svelte';
   import Titlebar from './components/Titlebar.svelte';
@@ -32,7 +33,7 @@
   } from './lib/types';
 
   const fallbackSnapshot: AppSnapshot = {
-    version: '2.0.1',
+    version: '2.0.2',
     status: 'disconnected',
     mode: 'TUN',
     active_server_name: null,
@@ -556,6 +557,7 @@
         class="flex min-w-0 flex-1"
       >
         <ProTabs
+          version={snapshot.version}
           {lite}
           mixedPort={snapshot.mixed_port}
           {activeTab}
@@ -647,6 +649,7 @@
   {/if}
 
   <!-- Единый невесомый мини-тост обратной связи (2.2s) -->
+  <AppUpdate version={snapshot.version} />
   {#if feedbackToast}
     <div
       transition:fly={{ y: 12, duration: animate ? 200 : 0, easing: cubicOut }}

@@ -8,6 +8,7 @@
 //!   гидрируется через `get_app_snapshot`.
 
 mod commands;
+mod updates;
 mod icon;
 mod orchestrator;
 mod platform;
@@ -161,6 +162,7 @@ pub fn open_or_focus_main_window(app: &AppHandle) -> tauri::Result<()> {
     window.on_window_event(move |event| match event {
         WindowEvent::CloseRequested { api, .. } => {
             let runtime = app_handle.state::<AppRuntime>().inner().clone();
+            if updates::installing() { api.prevent_close(); return; }
             let should_destroy = runtime
                 .state
                 .try_read()
@@ -244,6 +246,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                 });
             }
             TRAY_EXIT_ID => {
+                if updates::installing() { return; }
                 let runtime = app.state::<AppRuntime>().inner().clone();
                 if let Ok(mut guard) = runtime.state.try_write() {
                     guard.to_tray = false;
@@ -289,6 +292,8 @@ pub fn run() {
     let app_result = tauri::Builder::default()
         .manage(runtime)
         .invoke_handler(tauri::generate_handler![
+            updates::check_app_update,
+            updates::install_app_update,
             commands::get_app_snapshot,
             commands::get_profiles,
             commands::get_servers,

@@ -175,7 +175,7 @@ const mockState = {
     Reverse: false,
   } as Preferences,
   snapshot: {
-    version: '2.0.1',
+    version: '2.0.2',
     status: 'disconnected',
     mode: 'TUN',
     active_server_name: 'Франкфурт 1',
