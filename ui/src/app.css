@@ -574,3 +574,28 @@ body,
 .lite-orb.online { color: var(--accent-fg); background: var(--accent); }
 .lite-orb:hover, .lite-orb:focus-visible { border-color: var(--text-primary); }
 .lite-orb:disabled { opacity: .7; cursor: wait; }
+
+.connection-pane { width: clamp(350px, 31%, 480px); }
+.pro-content { container-type: inline-size; }
+
+@container (min-width: 760px) {
+  .location-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(374px, 1fr));
+    align-items: start;
+    gap: 10px;
+  }
+  .location-grid > div {
+    min-width: 0;
+    border-radius: 17px;
+    border: 1px solid var(--surface-hairline);
+    padding: 5px;
+  }
+  .location-grid > div:not(.spatial-row-active) { background: var(--surface-hover); }
+  .location-grid > .spatial-row:hover { border-color: var(--accent-border); }
+  .location-grid > .spatial-row-active { border-color: var(--accent-border-strong); }
+  .location-grid > .spatial-row {
+    padding: 12px 14px;
+  }
+  .location-grid > p { grid-column: 1 / -1; }
+}

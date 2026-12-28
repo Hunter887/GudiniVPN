@@ -489,7 +489,7 @@
   <div class="flex h-full min-w-0 flex-1 flex-col pl-5 pr-4 pb-3">
   <!-- Невесомая pill-навигация (sentence case) -->
   <nav class="flex shrink-0 items-center justify-between gap-3 pt-1 pb-4">
-    <div class="seg-track relative grid w-full max-w-[388px] grid-cols-4 rounded-full p-1">
+    <div class="seg-track relative grid w-full max-w-[560px] grid-cols-4 rounded-full p-1">
       <div
         class="seg-pill pointer-events-none absolute top-1 bottom-1 left-1 rounded-full"
         style:width="calc((100% - 8px) / 4)"
@@ -515,11 +515,11 @@
     {/if}
   </nav>
 
-  <div class="thin-scroll min-h-0 flex-1 overflow-y-auto pr-2 pb-6">
+  <div class="pro-content thin-scroll min-h-0 flex-1 overflow-y-auto pr-2 pb-6">
     {#key activeTab}
       <div
         in:fly={{ y: 8, duration: animate ? 200 : 0, easing: cubicOut }}
-        class="flex min-h-full w-full max-w-[560px] flex-col gap-4"
+        class="flex min-h-full w-full flex-col gap-4"
       >
         {#if activeTab === 'servers'}
           <!-- Шапка подписки: воздух, тонкая линия трафика, действия без коробок -->
@@ -697,7 +697,7 @@
 
           <!-- Frameless список стран / узлов (Arc / Raycast style: подсветка только при hover) -->
           {#if serverView === 'countries'}
-            <div class="flex flex-col gap-0.5">
+            <div class="location-grid flex flex-col gap-0.5">
               {#each countryGroups as group (group.code)}
                 <div>
                   <div class="spatial-row flex items-center justify-between gap-3 px-2.5 py-2.5">
@@ -810,7 +810,7 @@
               {/each}
             </div>
           {:else}
-            <div class="flex flex-col gap-0.5">
+            <div class="location-grid flex flex-col gap-0.5">
               {#each sortedFilteredServers as s (s.index)}
                 <div class="spatial-row flex items-center justify-between gap-3 px-2.5 py-2 {s.active ? 'spatial-row-active' : ''}">
                   <button

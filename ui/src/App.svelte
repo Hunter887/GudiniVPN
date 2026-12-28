@@ -79,6 +79,12 @@
   let importingClipboard = $state(false);
 
   let proMode = $state(false);
+  // WebView dimensions already account for Windows display scaling.
+  let viewportWidth = $state(window.innerWidth);
+  let viewportHeight = $state(window.innerHeight);
+  let layoutScale = $derived(Math.max(1, Math.min(
+    3, viewportWidth / (proMode ? 1200 : 420), viewportHeight / 700,
+  )));
   let activeTab = $state<ProTab>('servers');
   let paletteOpen = $state(false);
   let qrModal = $state<{ title: string; payload: string } | null>(null);
@@ -487,10 +493,11 @@
   });
 </script>
 
-<svelte:window onkeydown={handleGlobalKeydown} />
+<svelte:window bind:innerWidth={viewportWidth} bind:innerHeight={viewportHeight} onkeydown={handleGlobalKeydown} />
 
 <div
   class="gudini-root relative flex h-full flex-col overflow-hidden rounded-[8px] {rootThemeClass} {stateClass} {animateClass} {lite ? 'lite' : ''}"
+  style:zoom={layoutScale}
   style:--accent-hue={accentHue}
   style:background-color="var(--surface-bg)"
 >
@@ -521,7 +528,7 @@
   />
 
   <div class="relative z-10 flex min-h-0 flex-1 overflow-hidden">
-    <div class={proMode ? 'w-[350px] shrink-0' : 'w-full'}>
+    <div class={proMode ? 'connection-pane shrink-0' : 'mx-auto w-full max-w-[500px]'}>
       <CompactPane
         {lite}
         {snapshot}

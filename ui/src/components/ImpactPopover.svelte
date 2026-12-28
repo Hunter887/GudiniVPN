@@ -41,12 +41,13 @@
   function updatePosition() {
     if (!btnEl) return;
     const rect = btnEl.getBoundingClientRect();
-    posLeft = Math.max(12, Math.min(rect.left - 8, window.innerWidth - POPOVER_WIDTH - 12));
-    openUp = window.innerHeight - rect.bottom < 220 && rect.top > 200;
+    const scale = Number(getComputedStyle(btnEl.closest('.gudini-root') ?? document.body).zoom) || 1;
+    posLeft = Math.max(12, Math.min(rect.left / scale - 8, window.innerWidth / scale - POPOVER_WIDTH - 12));
+    openUp = window.innerHeight - rect.bottom < 220 * scale && rect.top > 200 * scale;
     if (openUp) {
-      posBottom = window.innerHeight - rect.top + 8;
+      posBottom = (window.innerHeight - rect.top) / scale + 8;
     } else {
-      posTop = rect.bottom + 8;
+      posTop = rect.bottom / scale + 8;
     }
   }
 

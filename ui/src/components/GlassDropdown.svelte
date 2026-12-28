@@ -68,7 +68,8 @@
     }
     if (rootEl) {
       const rect = rootEl.getBoundingClientRect();
-      openUp = rect.bottom + 240 > window.innerHeight && rect.top > 200;
+      const scale = Number(getComputedStyle(rootEl.closest('.gudini-root') ?? document.body).zoom) || 1;
+      openUp = rect.bottom + 240 * scale > window.innerHeight && rect.top > 200 * scale;
     } else {
       openUp = false;
     }

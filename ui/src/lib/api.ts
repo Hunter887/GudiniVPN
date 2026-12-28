@@ -589,6 +589,7 @@ export const api = {
   setWindowMode: async (pro: boolean): Promise<void> => {
     if (!isTauriRuntime()) return;
     const win = getCurrentWindow();
+    if (await win.isMaximized() || await win.isFullscreen()) return;
     const size = pro ? new LogicalSize(920, 620) : new LogicalSize(380, 580);
     await win.setSize(size);
   },
