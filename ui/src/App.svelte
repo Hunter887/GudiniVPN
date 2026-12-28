@@ -268,6 +268,17 @@
     await refreshCatalog();
   }
 
+  async function pingServer(server: ServerItemDto) {
+    const { results } = await api.pingAllServers(server);
+    const result = results.find(r => r.index === server.index);
+    if (!result || pinging) return;
+    servers = servers.map(s =>
+      s.index === server.index && s.favorite_key === server.favorite_key
+        ? { ...s, latency_ms: result.latency_ms, udp_only: result.udp_only }
+        : s,
+    );
+  }
+
   async function handlePingAll() {
     pinging = true;
     try {
@@ -597,6 +608,7 @@
           onDeleteProfile={handleDeleteProfile}
           onImportInput={handleImport}
           onShowQr={(title, payload) => (qrModal = { title, payload })}
+          onPingServer={pingServer}
           onPingAll={() => void handlePingAll()}
           onApplyPreset={(p, list) => void handleApplyPreset(p, list)}
           onRefreshApps={() => void handleRefreshApps()}

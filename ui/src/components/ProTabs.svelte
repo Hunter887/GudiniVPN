@@ -2,6 +2,7 @@
   import { cubicOut } from 'svelte/easing';
   import { fly } from 'svelte/transition';
   import AppIcon from './AppIcon.svelte';
+  import PingSignal from './PingSignal.svelte';
   import FlagBadge from './FlagBadge.svelte';
   import GlassDropdown from './GlassDropdown.svelte';
   import ImpactPopover from './ImpactPopover.svelte';
@@ -12,8 +13,6 @@
     formatExpiry,
     latencyColor,
     pluralNodes,
-    signalBarColor,
-    signalBarsCount,
     stripFlagEmojis,
   } from '../lib/format';
   import type {
@@ -69,6 +68,7 @@
     onDeleteProfile: (index: number) => Promise<void>;
     onImportInput: (input: string, alias?: string) => Promise<void>;
     onShowQr: (title: string, payload: string) => void;
+    onPingServer: (s: ServerItemDto) => Promise<void>;
     onPingAll: () => void;
     onApplyPreset: (preset: SmartPreset, selectedApps: string[]) => void;
     onRefreshApps: () => void;
@@ -127,6 +127,7 @@
     onDeleteProfile,
     onImportInput,
     onShowQr,
+    onPingServer,
     onPingAll,
     onApplyPreset,
     onRefreshApps,
@@ -756,17 +757,9 @@
 
                           <div class="flex shrink-0 items-center gap-2">
                             {#if prefs?.Bars ?? true}
-                              <div class="flex h-3 items-end gap-[1.5px]" aria-hidden="true">
-                                {#each [1, 2, 3, 4] as bar (bar)}
-                                  <span
-                                    class="w-[2px] rounded-full"
-                                    style:height={`${bar * 2.5 + 1.5}px`}
-                                    style:background-color={bar <= signalBarsCount(s.latency_ms, s.udp_only)
-                                      ? signalBarColor(s.latency_ms, s.udp_only)
-                                      : 'rgba(255,255,255,0.14)'}
-                                  ></span>
-                                {/each}
-                              </div>
+                              {#key s.favorite_key}
+                                <PingSignal server={s} {pinging} {onPingServer} light={isLightTheme} />
+                              {/key}
                             {/if}
                             <span
                               class="font-mono-num min-w-[46px] text-right text-[11px] font-medium"

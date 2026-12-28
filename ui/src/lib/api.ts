@@ -384,18 +384,20 @@ export const api = {
       { metadata: { network: 'tcp', host: 'api.github.com', destinationIP: '140.82.121.6', destinationPort: '443', process: 'Code.exe' }, download: 1_920_000, upload: 420_000 },
     ];
   },
-  pingAllServers: async (): Promise<PingBatchResponse> => {
-    if (isTauriRuntime()) return call<PingBatchResponse>('ping_all_servers');
+  pingAllServers: async (only?: ServerItemDto): Promise<PingBatchResponse> => {
+    if (isTauriRuntime()) return call<PingBatchResponse>('ping_all_servers', {
+      onlyIndex: only?.index ?? null, expectedKey: only?.favorite_key ?? null,
+    });
     await new Promise((r) => setTimeout(r, 420));
-    const results = mockState.servers.map((s) => ({
+    const results = mockState.servers.filter(s => !only || s.index === only.index).map((s) => ({
       index: s.index,
       latency_ms: s.udp_only ? null : Math.max(29, (s.latency_ms ?? 60) + Math.round((Math.random() - 0.5) * 14)),
       udp_only: s.udp_only,
       method: s.udp_only ? 'udp' : 'tls',
     }));
-    mockState.servers = mockState.servers.map((s, i) => ({
+    mockState.servers = mockState.servers.map((s) => ({
       ...s,
-      latency_ms: results[i]?.latency_ms ?? s.latency_ms,
+      latency_ms: results.find(r => r.index === s.index)?.latency_ms ?? s.latency_ms,
     }));
     return {
       results,

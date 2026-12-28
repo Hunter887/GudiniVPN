@@ -474,6 +474,8 @@ pub async fn get_connections(runtime: State<'_, AppRuntime>) -> Result<Vec<Clash
 
 #[tauri::command]
 pub async fn ping_all_servers(
+    only_index: Option<usize>,
+    expected_key: Option<String>,
     runtime: State<'_, AppRuntime>,
 ) -> Result<PingBatchResponse, String> {
     let (items, legacy_hwid) = {
@@ -503,7 +505,9 @@ pub async fn ping_all_servers(
     let parsed_nodes: Vec<(usize, gudini_core::protocols::ParsedNode)> = items
         .iter()
         .enumerate()
+        .filter(|(i, _)| only_index.is_none_or(|idx| idx == *i))
         .filter_map(|(i, raw)| parse_node(raw, &ctx).ok().map(|n| (i, n)))
+        .filter(|(_, n)| expected_key.as_ref().is_none_or(|key| key == &n.favorite_key))
         .collect();
 
     let key_by_index: std::collections::HashMap<usize, String> = parsed_nodes
