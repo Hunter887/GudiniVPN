@@ -14,6 +14,7 @@ mod orchestrator;
 mod platform;
 
 use std::fs::OpenOptions;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::io::Write;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -32,7 +33,15 @@ const MAIN_WINDOW_LABEL: &str = "main";
 const TRAY_OPEN_ID: &str = "open";
 const TRAY_TOGGLE_ID: &str = "toggle";
 const TRAY_COPY_PROXY_ID: &str = "copy_proxy";
+const TRAY_RESTART_ID: &str = "restart";
 const TRAY_EXIT_ID: &str = "exit";
+// Exit, restart and update must never launch competing shutdown sequences.
+static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
+
+fn begin_shutdown() -> bool {
+    !SHUTTING_DOWN.swap(true, Ordering::AcqRel)
+}
+
 const WEBVIEW_LOW_MEM_ARGS: &str =
     "--disable-features=msWebOOUI,msPdfOOUI --disk-cache-size=1048576";
 
@@ -162,7 +171,7 @@ pub fn open_or_focus_main_window(app: &AppHandle) -> tauri::Result<()> {
     window.on_window_event(move |event| match event {
         WindowEvent::CloseRequested { api, .. } => {
             let runtime = app_handle.state::<AppRuntime>().inner().clone();
-            if updates::installing() { api.prevent_close(); return; }
+            if SHUTTING_DOWN.load(Ordering::Acquire) { api.prevent_close(); return; }
             let should_destroy = runtime
                 .state
                 .try_read()
@@ -205,12 +214,14 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
         "Скопировать прокси для терминала",
     )
     .build(app)?;
+    let restart_item = MenuItemBuilder::with_id(TRAY_RESTART_ID, "Рестарт").build(app)?;
     let exit_item = MenuItemBuilder::with_id(TRAY_EXIT_ID, "Выход").build(app)?;
     let menu = MenuBuilder::new(app)
         .item(&open_item)
         .item(&toggle_item)
         .item(&copy_item)
         .separator()
+        .item(&restart_item)
         .item(&exit_item)
         .build()?;
 
@@ -219,6 +230,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
+            _ if SHUTTING_DOWN.load(Ordering::Acquire) => {}
             TRAY_OPEN_ID => {
                 if let Err(err) = open_or_focus_main_window(app) {
                     warn!(error = %err, "Ошибка открытия окна из трея");
@@ -245,16 +257,20 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                     ).await;
                 });
             }
-            TRAY_EXIT_ID => {
-                if updates::installing() { return; }
-                let runtime = app.state::<AppRuntime>().inner().clone();
-                if let Ok(mut guard) = runtime.state.try_write() {
-                    guard.to_tray = false;
+            TRAY_RESTART_ID | TRAY_EXIT_ID => {
+                if !begin_shutdown() {
+                    return;
                 }
+                let restart = event.id().as_ref() == TRAY_RESTART_ID;
+                let runtime = app.state::<AppRuntime>().inner().clone();
                 let handle = app.clone();
                 tauri::async_runtime::spawn(async move {
                     runtime.disconnect().await;
-                    handle.exit(0);
+                    if restart {
+                        handle.request_restart();
+                    } else {
+                        handle.exit(0);
+                    }
                 });
             }
             _ => {}
@@ -373,7 +389,7 @@ pub fn run() {
                     .unwrap_or(true);
             if code.is_none() {
                 api.prevent_exit();
-                if !stay_in_tray {
+                if !stay_in_tray && begin_shutdown() {
                     let runtime = app_handle.state::<AppRuntime>().inner().clone();
                     let handle = app_handle.clone();
                     tauri::async_runtime::spawn(async move {

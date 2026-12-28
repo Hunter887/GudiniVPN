@@ -21,11 +21,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 const RELEASES: &str = "https://github.com/Hunter887/GudiniVPN/releases";
 const API: &str = "https://api.github.com/repos/Hunter887/GudiniVPN/releases/latest";
 const MAX: u64 = 512 * 1024 * 1024;
-static BUSY: AtomicBool = AtomicBool::new(false);
 static CHECKED: AtomicBool = AtomicBool::new(false);
-pub fn installing() -> bool {
-    BUSY.load(Ordering::Acquire)
-}
 
 #[derive(Deserialize)]
 struct Release {
@@ -331,7 +327,7 @@ pub async fn install_app_update(
     runtime: tauri::State<'_, AppRuntime>,
     version: String,
 ) -> Result<(), String> {
-    if BUSY.swap(true, Ordering::AcqRel) {
+    if !crate::begin_shutdown() {
         return Err("Обновление уже запущено".into());
     }
     let dir = std::env::temp_dir().join(format!("Gudini-update-{}", uuid::Uuid::new_v4()));
@@ -365,7 +361,7 @@ pub async fn install_app_update(
     }
     .await;
     if let Err(e) = result {
-        BUSY.store(false, Ordering::Release);
+        crate::SHUTTING_DOWN.store(false, Ordering::Release);
         for name in ["setup.exe", "update.zip"] {
             let _ = fs::remove_file(dir.join(name)).await;
         }
