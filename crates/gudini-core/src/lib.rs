@@ -2,11 +2,14 @@
 //! оркестрация ядер через stdin/Job Objects, маршрутизация, пинг и runtime-стейт.
 
 pub mod autopilot;
+pub mod adapter;
 pub mod config;
 pub mod cores;
 pub mod diagnostics;
 pub mod error;
 pub mod flags;
+#[cfg(windows)]
+pub mod kill_switch;
 pub mod ping;
 pub mod protocols;
 pub mod routing;

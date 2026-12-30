@@ -14,17 +14,17 @@ use gudini_core::autopilot::{
     AutopilotStatusDto, plan_autopilot_start,
 };
 use gudini_core::config::{Preferences, load_preferences, save_preferences};
-use gudini_core::diagnostics::{AdvisorInput, SmartAdvice, analyze_and_suggest, diagnose_network};
 use gudini_core::cores::{
     ClashApiClient, CoreBinaryKind, CoreSession, JobObject, LogRingBuffer, compute_speed_point,
     spawn_stdin_process, validate_singbox_config,
 };
+use gudini_core::diagnostics::{AdvisorInput, SmartAdvice, analyze_and_suggest, diagnose_network};
 use gudini_core::error::{GudiniError, Result};
 use gudini_core::flags::FlagStore;
 use gudini_core::protocols::{
-    BridgeEndpoint, OutboundTarget, ParseContext, SingBoxBuildOptions, build_mihomo_wg_bridge_config,
-    build_singbox_config, build_xray_xhttp_bridge_config_with_options, parse_node,
-    socks5_singbox_outbound,
+    BridgeEndpoint, OutboundTarget, ParseContext, SingBoxBuildOptions,
+    build_mihomo_wg_bridge_config, build_singbox_config,
+    build_xray_xhttp_bridge_config_with_options, parse_node, socks5_singbox_outbound,
 };
 use gudini_core::routing::{
     IconCache, PROXY_GUARD_FILE_NAME, SystemProxyGuard, recover_crashed_proxy_guard,
@@ -105,7 +105,9 @@ async fn wait_for_local_proxy(api: &ClashApiClient, port: u16) -> Result<()> {
     tokio::time::timeout(Duration::from_secs(8), async {
         loop {
             if api.fetch_totals().await.is_ok()
-                && tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).await.is_ok()
+                && tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port))
+                    .await
+                    .is_ok()
             {
                 return;
             }
@@ -113,9 +115,11 @@ async fn wait_for_local_proxy(api: &ClashApiClient, port: u16) -> Result<()> {
         }
     })
     .await
-    .map_err(|_| GudiniError::CoreLaunch(format!(
-        "Локальный прокси Gudini не запустился на порту {port}. Повторите подключение."
-    )))
+    .map_err(|_| {
+        GudiniError::CoreLaunch(format!(
+            "Локальный прокси Gudini не запустился на порту {port}. Повторите подключение."
+        ))
+    })
 }
 
 fn low_memory(total: u64) -> bool {
@@ -139,14 +143,17 @@ fn recommend_lite() -> bool {
 pub(crate) fn detect_edition() -> Edition {
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
-            && (dir.join("Data").is_dir() || dir.join(".portable").exists()) {
-                return Edition::Portable;
-            }
+        && (dir.join("Data").is_dir() || dir.join(".portable").exists())
+    {
+        return Edition::Portable;
+    }
     Edition::Installed
 }
 
 #[derive(Clone)]
 pub struct AppRuntime {
+    #[cfg(windows)]
+    guard: Arc<Mutex<Option<gudini_core::kill_switch::KillSwitch>>>,
     pub paths: DataPaths,
     pub core_dir: PathBuf,
     pub service_exe: PathBuf,
@@ -157,6 +164,9 @@ pub struct AppRuntime {
     pub traffic: Arc<RwLock<TrafficHistory>>,
     pub icon_cache: Arc<RwLock<IconCache>>,
     pub logs: Arc<RwLock<LogRingBuffer>>,
+    pub ping_gate: Arc<Mutex<()>>,
+    adapter_routes: Arc<Mutex<std::collections::HashMap<String, (String, Instant)>>>,
+    pub refresh_gate: Arc<Mutex<()>>,
     lifecycle: Arc<Mutex<()>>,
     pub local_session: Arc<Mutex<Option<CoreSession>>>,
     pub using_service: Arc<RwLock<bool>>,
@@ -164,6 +174,18 @@ pub struct AppRuntime {
     pub clash_api: Arc<Mutex<Option<ClashApiClient>>>,
     pub latencies_ms: Arc<RwLock<std::collections::HashMap<String, Option<u32>>>>,
     pub autopilot: Arc<Mutex<AutopilotStateMachine>>,
+}
+
+struct Prepared {
+    mixed_socket: TcpListener,
+    clash_socket: TcpListener,
+    bridge_socket: Option<TcpListener>,
+    bridges_ipc: Vec<BridgeStartSpec>,
+    singbox_config: String,
+    clash_secret: String,
+    api: ClashApiClient,
+    mixed_port: u16,
+    clash_port: u16,
 }
 
 impl AppRuntime {
@@ -178,6 +200,10 @@ impl AppRuntime {
             info!("Восстановлен системный прокси Windows после предыдущего сбоя");
         }
 
+        Self::from_paths(paths)
+    }
+
+    pub(crate) fn from_paths(paths: DataPaths) -> Self {
         let is_fresh = paths.is_fresh_install();
         let prefs = load_preferences(&paths.settings_json, is_fresh).unwrap_or_default();
         let library = load_library(&paths).unwrap_or_default();
@@ -212,6 +238,8 @@ impl AppRuntime {
         Self::apply_active_server_metadata(&mut core_state, &library, &flags);
 
         Self {
+            #[cfg(windows)]
+            guard: Arc::default(),
             paths,
             core_dir,
             service_exe,
@@ -222,6 +250,9 @@ impl AppRuntime {
             traffic: Arc::new(RwLock::new(traffic)),
             icon_cache: Arc::new(RwLock::new(IconCache::default())),
             logs: Arc::new(RwLock::new(LogRingBuffer::default())),
+            ping_gate: Arc::default(),
+            adapter_routes: Arc::default(),
+            refresh_gate: Arc::default(),
             lifecycle: Arc::new(Mutex::new(())),
             local_session: Arc::new(Mutex::new(None)),
             using_service: Arc::new(RwLock::new(false)),
@@ -290,7 +321,8 @@ impl AppRuntime {
     }
 
     pub async fn refresh_environment_flags(&self) {
-        let svc = matches!(detect_edition(), Edition::Installed) && is_service_available(SERVICE_PIPE_NAME).await;
+        let svc = matches!(detect_edition(), Edition::Installed)
+            && is_service_available(SERVICE_PIPE_NAME).await;
         let elev = is_current_process_elevated();
         let mut st = self.state.write().await;
         st.service_available = svc;
@@ -325,6 +357,11 @@ impl AppRuntime {
         if self.state.read().await.status == ConnectionStatus::Connected {
             return Ok(());
         }
+        if self.state.read().await.status == ConnectionStatus::Interrupted {
+            return Err(GudiniError::CoreLaunch(
+                "Сначала отключите прерванный сеанс.".into(),
+            ));
+        }
         let result = self.start_session().await;
         if let Err(err) = &result {
             self.stop_session().await;
@@ -352,8 +389,12 @@ impl AppRuntime {
         if net.AutoNetwork {
             let candidates = self.collect_autopilot_candidates().await;
             let plan = plan_autopilot_start(service_up, elevated, &candidates);
+            net.AutoNetwork = false; // Preserve the resolved mode during config normalization.
             net.Tun = plan.use_tun;
             net.Proxy = plan.use_proxy;
+            if net.Kill && !net.Tun {
+                return Err(GudiniError::AccessDenied("Для Kill Switch нужен TUN. Установите службу Gudini или запустите от администратора.".into()));
+            }
             if plan.enable_strict_shield {
                 net.StrictShield = true;
             }
@@ -403,12 +444,123 @@ impl AppRuntime {
             st.status_message = auto_summary;
         }
 
+        let Prepared {
+            mixed_socket,
+            clash_socket,
+            bridge_socket,
+            bridges_ipc,
+            singbox_config,
+            clash_secret,
+            api,
+            mixed_port,
+            clash_port,
+        } = self
+            .prepare(
+                &uri,
+                legacy_hwid,
+                &prefs,
+                &net,
+                DEFAULT_MIXED_PORT,
+                self.adapter_for(&uri, net.AdapterFallback).await,
+            )
+            .await?;
+        if service_up {
+            if net.Kill
+                && !matches!(send_service_request(SERVICE_PIPE_NAME,&ServiceRequest::Ping).await?,
+                ServiceResponse::Pong {version} if version==env!("CARGO_PKG_VERSION"))
+            {
+                return Err(GudiniError::CoreLaunch(
+                    "Для Kill Switch обновите службу через установщик Gudini.".into(),
+                ));
+            }
+            drop((bridge_socket, mixed_socket, clash_socket));
+            let req = ServiceRequest::StartTunnel {
+                kill_switch: net.Kill,
+                singbox_config,
+                bridges: bridges_ipc,
+                clash_port,
+                clash_secret: clash_secret.clone(),
+            };
+            match send_service_request(SERVICE_PIPE_NAME, &req).await? {
+                ServiceResponse::Started => {
+                    *self.using_service.write().await = true;
+                }
+                ServiceResponse::Error { message } => {
+                    let mut st = self.state.write().await;
+                    st.status = ConnectionStatus::Error;
+                    st.status_message = Some(message.clone());
+                    return Err(GudiniError::CoreLaunch(message));
+                }
+                _ => {
+                    return Err(GudiniError::CoreLaunch(
+                        "Неожиданный ответ службы GudiniVpnService.".to_owned(),
+                    ));
+                }
+            }
+        } else {
+            // Локальный запуск (Portable / System Proxy) с JobObject.
+            #[cfg(windows)]
+            let allowed: Vec<_> = std::iter::once(CoreBinaryKind::SingBox)
+                .chain(bridges_ipc.iter().map(|b| b.kind))
+                .collect();
+            let session = self
+                .launch_local(
+                    Prepared {
+                        mixed_socket,
+                        clash_socket,
+                        bridge_socket,
+                        bridges_ipc,
+                        singbox_config,
+                        clash_secret,
+                        api,
+                        mixed_port,
+                        clash_port,
+                    },
+                    Arc::clone(&self.logs),
+                )
+                .await?;
+            let api = session.clash_api.clone();
+            #[cfg(windows)]
+            if net.Kill {
+                *self.guard.lock().await = Some(
+                    gudini_core::kill_switch::KillSwitch::arm(&self.core_dir, &allowed).await?,
+                );
+            }
+            *self.local_session.lock().await = Some(session);
+            *self.using_service.write().await = false;
+            return self.finish_connect(api, mixed_port, net.Proxy).await;
+        }
+
+        self.finish_connect(api, mixed_port, net.Proxy).await
+    }
+
+    async fn adapter_for(&self, uri: &str, enabled: bool) -> Option<String> {
+        if !enabled {
+            return None;
+        }
+        let key = gudini_core::storage::favorite_key(uri).ok()?;
+        let (name, when) = self.adapter_routes.lock().await.get(&key).cloned()?;
+        if when.elapsed() > Duration::from_secs(300) {
+            return None;
+        }
+        gudini_core::adapter::physical_default().filter(|alias| alias == &name)
+    }
+
+    async fn prepare(
+        &self,
+        uri: &str,
+        legacy_hwid: bool,
+        prefs: &Preferences,
+        net: &gudini_core::config::NetworkOptions,
+        preferred: u16,
+        adapter: Option<String>,
+    ) -> Result<Prepared> {
         let ctx = ParseContext {
             legacy_hwid,
             hwid_override: None,
         };
-        let node = parse_node(&uri, &ctx)?;
-        let mixed_socket = reserve_local_port(DEFAULT_MIXED_PORT)?;
+        let node = parse_node(uri, &ctx)?;
+        let mixed_socket = reserve_local_port(preferred)?;
         let mixed_port = mixed_socket.local_addr()?.port();
         let clash_socket = reserve_local_port(0)?;
         let clash_port = clash_socket.local_addr()?.port();
@@ -438,7 +590,17 @@ impl AppRuntime {
                     password: b_pass.clone(),
                     server_ip: ip,
                 };
-                let cfg = build_xray_xhttp_bridge_config_with_options(&[(ep, bridge)], net.TlsFragment)?;
+                let cfg =
+                    build_xray_xhttp_bridge_config_with_options(&[(ep, bridge)], net.TlsFragment)?;
+                let cfg = if let Some(alias) = adapter.as_ref() {
+                    let mut v: serde_json::Value = serde_json::from_str(&cfg)?;
+                    let idx = usize::from(net.TlsFragment);
+                    v["outbounds"][idx]["streamSettings"]["sockopt"]["interface"] =
+                        serde_json::json!(alias);
+                    v.to_string()
+                } else {
+                    cfg
+                };
                 bridges_ipc.push(BridgeStartSpec {
                     kind: CoreBinaryKind::Xray,
                     config_payload: cfg,
@@ -464,7 +626,7 @@ impl AppRuntime {
                     password: b_pass.clone(),
                     server_ip: ip,
                 };
-                let cfg = build_mihomo_wg_bridge_config(&ep, spec, None)?;
+                let cfg = build_mihomo_wg_bridge_config(&ep, spec, adapter.as_deref())?;
                 bridges_ipc.push(BridgeStartSpec {
                     kind: CoreBinaryKind::Mihomo,
                     config_payload: cfg,
@@ -475,33 +637,32 @@ impl AppRuntime {
 
         let mut ai_outbound = None;
         if net.Ai
-            && let Some(ai_key) = net.AiServer.as_deref() {
-                let lib = self.library.read().await;
-                if let Some(profile) = usize::try_from(lib.active)
-                    .ok()
-                    .and_then(|i| lib.items.get(i))
+            && let Some(ai_key) = net.AiServer.as_deref()
+        {
+            let lib = self.library.read().await;
+            if let Some(profile) = usize::try_from(lib.active)
+                .ok()
+                .and_then(|i| lib.items.get(i))
+            {
+                let found_uri = profile.list.iter().find(|u| {
+                    u.as_str() == ai_key
+                        || gudini_core::storage::favorite_key(u).ok().as_deref() == Some(ai_key)
+                });
+                if let Some(raw_ai) = found_uri
+                    && let Ok(ai_node) = parse_node(raw_ai, &ctx)
+                    && let OutboundTarget::SingBox(v) = ai_node.outbound
                 {
-                    let found_uri = profile.list.iter().find(|u| {
-                        u.as_str() == ai_key
-                            || gudini_core::storage::favorite_key(u)
-                                .ok()
-                                .as_deref()
-                                == Some(ai_key)
-                    });
-                    if let Some(raw_ai) = found_uri
-                        && let Ok(ai_node) = parse_node(raw_ai, &ctx)
-                            && let OutboundTarget::SingBox(v) = ai_node.outbound {
-                                ai_outbound = Some(v);
-                            }
+                    ai_outbound = Some(v);
                 }
             }
+        }
 
         let opts = SingBoxBuildOptions {
             network: net.clone(),
             route_profile: prefs.Routing.selected().clone(),
             mixed_port,
             server_ip: None,
-            physical_adapter: None,
+            physical_adapter: adapter,
             remote_fallback: 0,
             lan_addresses: Vec::new(),
             own_exe_path: std::env::current_exe()
@@ -516,81 +677,160 @@ impl AppRuntime {
         let singbox_config = build_singbox_config(primary_outbound, &opts)?;
 
         let api = ClashApiClient::new(clash_port, clash_secret.clone())?;
-        if service_up {
-            drop((bridge_socket, mixed_socket, clash_socket));
-            let req = ServiceRequest::StartTunnel {
-                singbox_config,
-                bridges: bridges_ipc,
-                clash_port,
-                clash_secret: clash_secret.clone(),
-            };
-            match send_service_request(SERVICE_PIPE_NAME, &req).await? {
-                ServiceResponse::Started => {
-                    *self.using_service.write().await = true;
-                }
-                ServiceResponse::Error { message } => {
-                    let mut st = self.state.write().await;
-                    st.status = ConnectionStatus::Error;
-                    st.status_message = Some(message.clone());
-                    return Err(GudiniError::CoreLaunch(message));
-                }
-                _ => {
-                    return Err(GudiniError::CoreLaunch(
-                        "Неожиданный ответ службы GudiniVpnService.".to_owned(),
-                    ));
-                }
-            }
-        } else {
-            // Локальный запуск (Portable / System Proxy) с JobObject.
-            let job = JobObject::new()?;
-            drop(bridge_socket);
-            let mut spawned_bridges = Vec::new();
-            for b in bridges_ipc {
-                let exe = self.core_dir.join(b.kind.file_name());
-                let args: &[&str] = match b.kind {
-                    CoreBinaryKind::Xray => &["run", "-config", "stdin:"],
-                    CoreBinaryKind::Mihomo => &["-d", ".", "-f", "-"],
-                    _ => continue,
-                };
-                let child = spawn_stdin_process(
-                    &exe,
-                    args,
-                    Some(&self.core_dir),
-                    &b.config_payload,
-                    &job,
-                    b.kind.file_name(),
-                    Arc::clone(&self.logs),
-                )
-                .await?;
-                spawned_bridges.push(child);
-            }
+        Ok(Prepared {
+            mixed_socket,
+            clash_socket,
+            bridge_socket,
+            bridges_ipc,
+            singbox_config,
+            clash_secret,
+            api,
+            mixed_port,
+            clash_port,
+        })
+    }
 
-            let sb_exe = self.core_dir.join(CoreBinaryKind::SingBox.file_name());
-            validate_singbox_config(&sb_exe, &singbox_config, &job).await?;
-            drop((mixed_socket, clash_socket));
-            let sing_box = spawn_stdin_process(
-                &sb_exe,
-                &["run", "-c", "stdin", "--disable-color"],
+    async fn launch_local(
+        &self,
+        plan: Prepared,
+        logs: Arc<RwLock<LogRingBuffer>>,
+    ) -> Result<CoreSession> {
+        let Prepared {
+            mixed_socket,
+            clash_socket,
+            bridge_socket,
+            bridges_ipc,
+            singbox_config,
+            api,
+            ..
+        } = plan;
+        let job = JobObject::new()?;
+        drop(bridge_socket);
+        let mut spawned_bridges = Vec::new();
+        for b in bridges_ipc {
+            let exe = self.core_dir.join(b.kind.file_name());
+            let args: &[&str] = match b.kind {
+                CoreBinaryKind::Xray => &["run", "-config", "stdin:"],
+                CoreBinaryKind::Mihomo => &["-d", ".", "-f", "-"],
+                _ => continue,
+            };
+            let child = spawn_stdin_process(
+                &exe,
+                args,
                 Some(&self.core_dir),
-                &singbox_config,
+                &b.config_payload,
                 &job,
-                "sing-box",
-                Arc::clone(&self.logs),
+                b.kind.file_name(),
+                Arc::clone(&logs),
             )
             .await?;
-
-            *self.local_session.lock().await = Some(CoreSession {
-                job,
-                sing_box,
-                bridges: spawned_bridges,
-                clash_api: api.clone(),
-                logs: Arc::clone(&self.logs),
-            });
-            *self.using_service.write().await = false;
+            spawned_bridges.push(child);
         }
 
+        let sb_exe = self.core_dir.join(CoreBinaryKind::SingBox.file_name());
+        validate_singbox_config(&sb_exe, &singbox_config, &job).await?;
+        drop((mixed_socket, clash_socket));
+        let sing_box = spawn_stdin_process(
+            &sb_exe,
+            &["run", "-c", "stdin", "--disable-color"],
+            Some(&self.core_dir),
+            &singbox_config,
+            &job,
+            "sing-box",
+            Arc::clone(&logs),
+        )
+        .await?;
+
+        Ok(CoreSession {
+            job,
+            sing_box,
+            bridges: spawned_bridges,
+            clash_api: api,
+            logs,
+        })
+    }
+
+    pub(crate) async fn probe_node(
+        &self,
+        uri: &str,
+        hwid: bool,
+        mode: gudini_core::ping::PingMode,
+    ) -> Result<Option<u32>> {
+        let enabled = self.prefs.read().await.Network.AdapterFallback;
+        let cached = self.adapter_for(uri, enabled).await;
+        let first = self.sample_node(uri, hwid, mode, cached.clone()).await?;
+        if !enabled {
+            return Ok(first);
+        }
+        let (value, adapter) = if first.is_some() {
+            (first, cached)
+        } else {
+            let next = if cached.is_some() {
+                None
+            } else {
+                let Some(alias) = gudini_core::adapter::physical_default() else {
+                    return Ok(None);
+                };
+                Some(alias)
+            };
+            if !self.prefs.read().await.Network.AdapterFallback {
+                return Ok(None);
+            }
+            (self.sample_node(uri, hwid, mode, next.clone()).await?, next)
+        };
+        if let Ok(key) = gudini_core::storage::favorite_key(uri) {
+            let mut routes = self.adapter_routes.lock().await;
+            routes.retain(|_, (_, when)| when.elapsed() < Duration::from_secs(300));
+            if let (Some(alias), Some(_)) = (adapter, value) {
+                routes.insert(key, (alias, Instant::now()));
+            } else {
+                routes.remove(&key);
+            }
+        }
+        Ok(value)
+    }
+
+    async fn sample_node(
+        &self,
+        uri: &str,
+        hwid: bool,
+        mode: gudini_core::ping::PingMode,
+        adapter: Option<String>,
+    ) -> Result<Option<u32>> {
+        let prefs = Preferences::default();
+        let mut net = self.prefs.read().await.Network.clone();
+        net.AutoNetwork = false;
+        net.Tun = false;
+        net.Proxy = false;
+        net.Lan = false;
+        net.Kill = false;
+        net.Ai = false;
+        net.normalize();
+        let plan = self.prepare(uri, hwid, &prefs, &net, 0, adapter).await?;
+        let port = plan.mixed_port;
+        let mut session = self
+            .launch_local(plan, Arc::new(RwLock::new(LogRingBuffer::default())))
+            .await?;
+        let result = async {
+            wait_for_local_proxy(&session.clash_api, port).await?;
+            Ok(
+                gudini_core::ping::probe_via_http_proxy(port, None, mode, Duration::from_secs(5))
+                    .await,
+            )
+        }
+        .await;
+        session.stop().await;
+        result
+    }
+
+    async fn finish_connect(
+        &self,
+        api: ClashApiClient,
+        mixed_port: u16,
+        proxy: bool,
+    ) -> Result<()> {
         wait_for_local_proxy(&api, mixed_port).await?;
-        if net.Proxy {
+        if proxy {
             let guard_path = self.paths.root.join(PROXY_GUARD_FILE_NAME);
             let proxy_addr = format!("127.0.0.1:{mixed_port}");
             let guard = SystemProxyGuard::enable(guard_path, &proxy_addr)?;
@@ -626,17 +866,29 @@ impl AppRuntime {
         }
 
         if let Some(mut guard) = self.proxy_guard.lock().await.take()
-            && let Err(err) = guard.restore() {
-                warn!(error = %err, "Не удалось восстановить системный прокси");
-            }
+            && let Err(err) = guard.restore()
+        {
+            warn!(error = %err, "Не удалось восстановить системный прокси");
+        }
 
         if *self.using_service.read().await {
-            let _ = send_service_request(SERVICE_PIPE_NAME, &ServiceRequest::StopTunnel).await;
+            if !matches!(
+                send_service_request(SERVICE_PIPE_NAME, &ServiceRequest::StopTunnel).await,
+                Ok(ServiceResponse::Stopped)
+            ) {
+                let mut st = self.state.write().await;
+                st.status = ConnectionStatus::Interrupted;
+                st.status_message =
+                    Some("Служба не подтвердила отключение. Повторите отключение.".into());
+                return;
+            }
             *self.using_service.write().await = false;
         }
         if let Some(mut session) = self.local_session.lock().await.take() {
             session.stop().await;
         }
+        #[cfg(windows)]
+        self.guard.lock().await.take();
         *self.clash_api.lock().await = None;
 
         // Гарантированный сброс трафика на диск при отключении.
@@ -665,9 +917,10 @@ impl AppRuntime {
         }
 
         let lib = self.library.read().await;
-        let already_exists = lib.items.iter().any(|p| {
-            p.input == trimmed || p.list.iter().any(|item| item == trimmed)
-        });
+        let already_exists = lib
+            .items
+            .iter()
+            .any(|p| p.input == trimmed || p.list.iter().any(|item| item == trimmed));
         if already_exists {
             return None;
         }
@@ -675,7 +928,11 @@ impl AppRuntime {
         let label = if is_https {
             "Обнаружена ссылка на подписку".to_owned()
         } else {
-            let proto = trimmed.split("://").next().unwrap_or("VPN").to_ascii_uppercase();
+            let proto = trimmed
+                .split("://")
+                .next()
+                .unwrap_or("VPN")
+                .to_ascii_uppercase();
             format!("Обнаружен ключ {proto}")
         };
 
@@ -742,7 +999,9 @@ impl AppRuntime {
             Err(_) => (None, None),
         };
 
-        let real_delay_ms = state.active_latency_ms.and_then(|ms| u32::try_from(ms).ok());
+        let real_delay_ms = state
+            .active_latency_ms
+            .and_then(|ms| u32::try_from(ms).ok());
         let input = AdvisorInput {
             network: prefs.Network.clone(),
             route_profile_custom: prefs.Routing.selected().custom,
@@ -782,6 +1041,7 @@ impl AppRuntime {
             let mut last_sample_at: Option<Instant> = None;
             let mut last_icon_state: Option<([u8; 3], bool)> = None;
             let mut autopilot_tick: u64 = 0;
+            let mut failed_samples = 0u8;
 
             loop {
                 interval.tick().await;
@@ -790,7 +1050,12 @@ impl AppRuntime {
                     let (accent_pref, hue, status, latency) = {
                         let p = self.prefs.read().await;
                         let s = self.state.read().await;
-                        (p.Accent.clone(), s.active_accent_hue, s.status, s.active_latency_ms)
+                        (
+                            p.Accent.clone(),
+                            s.active_accent_hue,
+                            s.status,
+                            s.active_latency_ms,
+                        )
                     };
                     let rgb = crate::icon::resolve_accent_rgb(&accent_pref, hue, status, latency);
                     let connected = status == ConnectionStatus::Connected;
@@ -801,6 +1066,7 @@ impl AppRuntime {
                 }
                 let api_opt = self.clash_api.lock().await.clone();
                 let Some(api) = api_opt else {
+                    failed_samples = 0;
                     last_down = 0;
                     last_up = 0;
                     last_sample_at = None;
@@ -809,6 +1075,7 @@ impl AppRuntime {
 
                 match api.fetch_totals().await {
                     Ok(snap) => {
+                        failed_samples = 0;
                         let now = Instant::now();
                         let elapsed_ms = last_sample_at
                             .map(|prev| now.duration_since(prev).as_millis() as u64)
@@ -843,7 +1110,8 @@ impl AppRuntime {
                             last_flush = now;
                         }
 
-                        let visible = app_handle.get_webview_window("main")
+                        let visible = app_handle
+                            .get_webview_window("main")
                             .is_some_and(|w| !w.is_minimized().unwrap_or(false));
                         let snapshot = {
                             let mut st = self.state.write().await;
@@ -877,9 +1145,7 @@ impl AppRuntime {
                                     usize::try_from(lib.active)
                                         .ok()
                                         .and_then(|i| {
-                                            lib.items
-                                                .get(i)
-                                                .map(|p| p.index.max(0) as usize)
+                                            lib.items.get(i).map(|p| p.index.max(0) as usize)
                                         })
                                         .unwrap_or(0)
                                 };
@@ -912,10 +1178,11 @@ impl AppRuntime {
                                             &self.paths.settings_json,
                                             &prefs_copy,
                                         );
-                                        self.logs
-                                            .write()
-                                            .await
-                                            .push("autopilot", &reason, now_ms());
+                                        self.logs.write().await.push(
+                                            "autopilot",
+                                            &reason,
+                                            now_ms(),
+                                        );
                                         self.state.write().await.status_message = Some(reason);
                                     }
                                     AutopilotDecision::HotSwitchNode {
@@ -940,10 +1207,11 @@ impl AppRuntime {
                                             );
                                             st.status_message = Some(reason.clone());
                                         }
-                                        self.logs
-                                            .write()
-                                            .await
-                                            .push("autopilot", &reason, now_ms());
+                                        self.logs.write().await.push(
+                                            "autopilot",
+                                            &reason,
+                                            now_ms(),
+                                        );
                                     }
                                     AutopilotDecision::Hold { .. }
                                     | AutopilotDecision::WaitForInternet { .. } => {}
@@ -953,6 +1221,39 @@ impl AppRuntime {
                     }
                     Err(err) => {
                         warn!(error = %err, "Clash API временно недоступен");
+                        failed_samples = failed_samples.saturating_add(1);
+                        if failed_samples >= 3 {
+                            let _lock = self.lifecycle.lock().await;
+                            if self.state.read().await.status != ConnectionStatus::Connected {
+                                continue;
+                            }
+                            let stopped = if *self.using_service.read().await {
+                                matches!(
+                                    send_service_request(
+                                        SERVICE_PIPE_NAME,
+                                        &ServiceRequest::Status
+                                    )
+                                    .await,
+                                    Ok(ServiceResponse::Status { running: false, .. })
+                                )
+                            } else {
+                                self.local_session
+                                    .lock()
+                                    .await
+                                    .as_mut()
+                                    .is_some_and(CoreSession::has_exited)
+                            };
+                            if stopped {
+                                let mut st = self.state.write().await;
+                                st.status = ConnectionStatus::Interrupted;
+                                st.connected_since_ms = None;
+                                st.status_message = Some(
+                                    "Ядро остановлено. Нажмите кнопку питания для отключения."
+                                        .into(),
+                                );
+                                let _ = app_handle.emit("telemetry-tick", st.snapshot());
+                            }
+                        }
                     }
                 }
             }
@@ -981,6 +1282,13 @@ mod tests {
         assert!(selected.local_addr().unwrap().ip().is_loopback());
         assert!(TcpListener::bind(other.local_addr().unwrap()).is_err());
         drop(other);
-        assert_eq!(reserve_local_port(port).unwrap().local_addr().unwrap().port(), port);
+        assert_eq!(
+            reserve_local_port(port)
+                .unwrap()
+                .local_addr()
+                .unwrap()
+                .port(),
+            port
+        );
     }
 }

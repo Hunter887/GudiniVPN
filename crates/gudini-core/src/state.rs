@@ -15,6 +15,7 @@ pub enum ConnectionStatus {
     Disconnected,
     Connecting,
     Connected,
+    Interrupted,
     Disconnecting,
     Reconnecting,
     Error,

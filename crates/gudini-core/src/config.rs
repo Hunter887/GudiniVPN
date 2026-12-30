@@ -240,6 +240,8 @@ pub struct NetworkOptions {
     #[serde(default)]
     pub Retry: bool,
     #[serde(default)]
+    pub AdapterFallback: bool,
+    #[serde(default)]
     pub Kill: bool,
     #[serde(default)]
     pub Lan: bool,
@@ -267,6 +269,7 @@ impl Default for NetworkOptions {
             Ai: false,
             Ru: false,
             Retry: false,
+            AdapterFallback: false,
             Kill: false,
             Lan: false,
             Resolver: 0,

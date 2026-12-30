@@ -256,7 +256,8 @@ pub fn build_singbox_config(mut primary_outbound: Value, opts: &SingBoxBuildOpti
         if let Some(ip) = opts.server_ip {
             obj.insert("server".to_owned(), json!(ip.to_string()));
         }
-        if net.Tun && opts.remote_fallback == 0
+        if opts.remote_fallback == 0
+            && obj.get("type").and_then(Value::as_str) != Some("socks")
             && let Some(iface) = &opts.physical_adapter
                 && !iface.is_empty() {
                     obj.insert("bind_interface".to_owned(), json!(iface));
@@ -528,7 +529,7 @@ pub fn build_singbox_config(mut primary_outbound: Value, opts: &SingBoxBuildOpti
         "route".to_owned(),
         json!({
             "rule_set": rule_sets,
-            "auto_detect_interface": true,
+            "auto_detect_interface": net.Tun,
             "default_domain_resolver": "bootstrap",
             "final": "vpn",
             "rules": rules

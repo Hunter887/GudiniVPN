@@ -145,6 +145,7 @@ const mockState = {
       Retry: true,
       Kill: false,
       Lan: true,
+      AdapterFallback: false,
       Resolver: 0,
       AiServer: null,
       StrictShield: true,
@@ -175,7 +176,7 @@ const mockState = {
     Reverse: false,
   } as Preferences,
   snapshot: {
-    version: '2.0.5',
+    version: '2.0.6',
     status: 'disconnected',
     mode: 'TUN',
     active_server_name: 'Франкфурт 1',
@@ -572,6 +573,10 @@ export const api = {
       p.Network.StrictShield = true;
     }
     return JSON.parse(JSON.stringify(p));
+  },
+  onCatalogChanged: async (cb: () => void): Promise<UnlistenFn> => {
+    if (!isTauriRuntime()) return () => {};
+    return listen('catalog-changed', cb);
   },
   onTelemetryTick: async (cb: (snap: AppSnapshot) => void): Promise<UnlistenFn> => {
     if (!isTauriRuntime()) {

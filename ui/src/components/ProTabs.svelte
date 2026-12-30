@@ -1649,10 +1649,23 @@
                 <div class="setting-row">
                   <div>
                     <p class="flex items-center gap-1.5 text-[12.5px] font-medium text-[var(--text-primary)]">
+                      <span>Резервный сетевой адаптер</span>
+                    </p>
+                    <p class="max-w-[360px] text-[11px] text-[var(--text-secondary)]">
+                      Если VPN-пинг не проходит, повторить его через Ethernet или Wi-Fi и использовать успешный маршрут для этого сервера. Это может обойти другой VPN.
+                    </p>
+                  </div>
+                  <button type="button" role="switch" aria-label="Резервный сетевой адаптер" aria-checked={prefs.Network.AdapterFallback}
+                    onclick={() => patchNetwork(n => (n.AdapterFallback = !n.AdapterFallback))}
+                    class="ios-switch {prefs.Network.AdapterFallback ? 'ios-switch-on' : ''}"><span class="ios-switch-thumb"></span></button>
+                </div>
+                <div class="setting-row">
+                  <div>
+                    <p class="flex items-center gap-1.5 text-[12.5px] font-medium text-[var(--text-primary)]">
                       <span>Kill Switch</span>
                       <ImpactPopover
                         title="Kill Switch"
-                        whenOn="Если критично, чтобы ни один пакет не ушёл мимо VPN при обрыве туннеля."
+                        whenOn="Блокирует новые подключения вне TUN при остановке ядра. Для снятия защиты отключите VPN. Защита действует, пока работает служба или Portable."
                         whenOff="Если при сбое VPN важнее сохранить обычный интернет и доступ к локальной сети."
                         chips={[
                           { label: 'Приватность', value: '+++', tone: 'good' },
@@ -1759,6 +1772,22 @@
               </div>
 
               <div class="flex flex-col divide-y divide-[var(--surface-hairline)]">
+                <div class="setting-row">
+                  <span class="text-[12px] font-medium text-[var(--text-primary)]">Проверять пинг каждую минуту при открытом окне</span>
+                  <button type="button" role="switch" aria-label="Автопинг" aria-checked={prefs.AutoPing}
+                    onclick={() => patchPrefs(p => (p.AutoPing = !p.AutoPing))}
+                    class="ios-switch {prefs.AutoPing ? 'ios-switch-on' : ''}"><span class="ios-switch-thumb"></span></button>
+                </div>
+                <div class="setting-row">
+                  <span class="text-[12px] font-medium text-[var(--text-primary)]">Измерение пинга</span>
+                  <div class="flex flex-wrap gap-1">
+                    {#each ['TLS', 'VPN · повторный', 'VPN · новый'] as label, i}
+                      <button type="button" aria-pressed={prefs.PingMethod === i}
+                        class="rounded-full px-2 py-1 text-[11px] {prefs.PingMethod === i ? 'bg-[var(--accent)] text-black' : 'text-[var(--text-secondary)]'}"
+                        onclick={() => patchPrefs(p => (p.PingMethod = i))}>{label}</button>
+                    {/each}
+                  </div>
+                </div>
                 <div class="setting-row">
                   <span class="text-[12px] font-medium text-[var(--text-primary)]">Автоподключение при запуске</span>
                   <button

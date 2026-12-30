@@ -2,6 +2,7 @@ export type ConnectionStatus =
   | 'disconnected'
   | 'connecting'
   | 'connected'
+  | 'interrupted'
   | 'disconnecting'
   | 'reconnecting'
   | 'error';
@@ -70,6 +71,7 @@ export interface NetworkOptions {
   Retry: boolean;
   Kill: boolean;
   Lan: boolean;
+  AdapterFallback: boolean;
   Resolver: number;
   AiServer?: string | null;
   StrictShield: boolean;

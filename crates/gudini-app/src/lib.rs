@@ -241,6 +241,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                 tauri::async_runtime::spawn(async move {
                     let status = runtime.state.read().await.status;
                     if status == ConnectionStatus::Connected
+                        || status == ConnectionStatus::Interrupted
                         || status == ConnectionStatus::Connecting
                     {
                         runtime.disconnect().await;
@@ -363,6 +364,7 @@ pub fn run() {
             if let Some(rt) = app.try_state::<AppRuntime>() {
                 sync_runtime_icons(app.handle(), rt.inner());
             }
+            commands::start_automation(poller_runtime.clone(), app.handle().clone());
             poller_runtime.spawn_telemetry_poller(app.handle().clone());
             Ok(())
         })

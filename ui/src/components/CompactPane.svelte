@@ -98,6 +98,7 @@
   let isLight = $derived(Boolean(prefs?.Light && !prefs?.Black));
 
   const statusTextMap: Record<AppSnapshot['status'], string> = {
+    interrupted: 'Соединение прервано',
     disconnected: 'Отключено',
     connecting: 'Соединяем…',
     connected: 'Защищено',
@@ -187,7 +188,7 @@
           type="button"
           class="lite-orb {isConnected ? 'online' : ''}"
           disabled={busy || !prefs}
-          aria-label={isConnected ? 'Отключить' : 'Подключить'}
+          aria-label={isConnected || snapshot.status === 'interrupted' ? 'Отключить' : 'Подключить'}
           onclick={onToggleConnection}
         >
           <svg width="84" height="84" viewBox="0 0 64 64" fill="none" stroke="currentColor"

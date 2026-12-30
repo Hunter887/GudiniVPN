@@ -35,6 +35,8 @@ pub enum ServiceRequest {
     Ping,
     Status,
     StartTunnel {
+        #[serde(default)]
+        kill_switch: bool,
         singbox_config: String,
         #[serde(default)]
         bridges: Vec<BridgeStartSpec>,

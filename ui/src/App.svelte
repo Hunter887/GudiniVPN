@@ -33,7 +33,7 @@
   } from './lib/types';
 
   const fallbackSnapshot: AppSnapshot = {
-    version: '2.0.5',
+    version: '2.0.6',
     status: 'disconnected',
     mode: 'TUN',
     active_server_name: null,
@@ -172,7 +172,7 @@
     if (busy) return;
     busy = true;
     try {
-      if (snapshot.status === 'connected' || snapshot.status === 'connecting') {
+      if (snapshot.status === 'connected' || snapshot.status === 'connecting' || snapshot.status === 'interrupted') {
         await api.disconnect();
       } else {
         await api.connect();
@@ -269,12 +269,13 @@
   }
 
   async function pingServer(server: ServerItemDto) {
+    const method = prefs?.PingMethod;
     const { results } = await api.pingAllServers(server).catch(() => {
       notify('Не удалось измерить пинг');
       return { results: [] };
     });
     const result = results.find(r => r.index === server.index);
-    if (!result || pinging) return;
+    if (!result || pinging || method !== prefs?.PingMethod) return;
     servers = servers.map(s =>
       s.index === server.index && s.favorite_key === server.favorite_key
         ? { ...s, latency_ms: result.latency_ms, udp_only: result.udp_only }
@@ -283,17 +284,23 @@
   }
 
   async function handlePingAll() {
+    if (pinging || !servers.length) return;
+    const keys = servers.map(s => s.favorite_key);
+    const method = prefs?.PingMethod;
     pinging = true;
     try {
       const batch = await api.pingAllServers();
+      if (method !== prefs?.PingMethod) return;
       pingMethod = batch.method;
       pingWarning = batch.warning;
       const map = new Map(batch.results.map((r) => [r.index, r]));
-      servers = servers.map((s) => {
+      servers = servers.map((s, i) => {
         const res = map.get(s.index);
-        return res ? { ...s, latency_ms: res.latency_ms, udp_only: res.udp_only } : s;
+        return res && keys[i] === s.favorite_key ? { ...s, latency_ms: res.latency_ms, udp_only: res.udp_only } : s;
       });
       snapshot = await api.getSnapshot();
+    } catch {
+      notify('Не удалось измерить пинг');
     } finally {
       pinging = false;
     }
@@ -330,6 +337,11 @@
     prefs = next;
     try {
       await api.saveSettings(next);
+      if (previous?.PingMethod !== next.PingMethod) {
+        pingMethod = null;
+        pingWarning = null;
+        await refreshCatalog();
+      }
     } catch {
       prefs = previous;
       notify('Не удалось сохранить настройки');
@@ -445,6 +457,10 @@
     let alive = true;
     let unlistenTelemetry: (() => void) | undefined;
     let unlistenClipboard: (() => void) | undefined;
+    let unlistenCatalog: (() => void) | undefined;
+    const pingTimer = setInterval(() => {
+      if (prefs?.AutoPing && !document.hidden && !pinging) void handlePingAll();
+    }, 60_000);
 
     (async () => {
       try {
@@ -469,6 +485,9 @@
         // ignore
       }
       if (!alive) return;
+      unlistenCatalog = await api.onCatalogChanged(() => void refreshCatalog());
+      if (!alive) { unlistenCatalog(); return; }
+      void refreshCatalog();
       unlistenTelemetry = await api.onTelemetryTick((next) => {
         snapshot = next;
       });
@@ -481,6 +500,8 @@
 
     return () => {
       alive = false;
+      clearInterval(pingTimer);
+      unlistenCatalog?.();
       unlistenTelemetry?.();
       unlistenClipboard?.();
       assetCache.revokeAll();

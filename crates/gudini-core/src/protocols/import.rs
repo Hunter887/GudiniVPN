@@ -191,7 +191,8 @@ pub async fn fetch_subscription_url(url_str: &str) -> Result<FetchedSubscription
         .get("profile-update-interval")
         .and_then(|v| v.to_str().ok())
         .map(parse_update_interval_ticks)
-        .unwrap_or(0);
+        .filter(|t| *t > 0)
+        .unwrap_or_else(|| parse_update_interval_ticks("12"));
 
     if let Some(len) = response.content_length()
         && len as usize > MAX_SUBSCRIPTION_BYTES {

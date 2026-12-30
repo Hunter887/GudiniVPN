@@ -222,6 +222,7 @@ fn generates_singbox_configs_for_tun_proxy_custom_rules_and_kill_switch() {
     let tun_json = build_singbox_config(primary.clone(), &opts).expect("tun config");
     let tun_val: Value = serde_json::from_str(&tun_json).expect("json");
     assert_eq!(tun_val["inbounds"][0]["interface_name"], "Gudini");
+    assert_eq!(tun_val["route"]["auto_detect_interface"], true);
     assert_eq!(tun_val["inbounds"][0]["address"][0], "172.29.235.1/30");
     assert_eq!(tun_val["inbounds"][0]["address"][1], "fdac:4041:77::1/126");
     assert_eq!(
@@ -252,6 +253,8 @@ fn generates_singbox_configs_for_tun_proxy_custom_rules_and_kill_switch() {
     };
     let proxy_json = build_singbox_config(primary.clone(), &proxy_opts).expect("proxy config");
     assert!(!proxy_json.contains("auto_route"));
+    let proxy_val: Value = serde_json::from_str(&proxy_json).unwrap();
+    assert_eq!(proxy_val["route"]["auto_detect_interface"], false);
     assert!(!proxy_json.contains("googlevideo.com"));
 
     // 3. Custom Rules + Kill Switch (direct превращается в reject, bypass outbound не создаётся)

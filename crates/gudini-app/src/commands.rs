@@ -3,29 +3,31 @@
 
 use gudini_core::config::{Preferences, RouteRule, normalize_routes, save_preferences};
 use gudini_core::cores::{
-    ClashFlow, CoreBinaryKind, CoreManifestEntry, CoreVerificationStatus, JobObject, LogEntry,
-    LogRingBuffer, spawn_stdin_process, verify_core_binary,
+    ClashFlow, CoreBinaryKind, CoreManifestEntry, CoreVerificationStatus, LogEntry,
+    verify_core_binary,
 };
 use gudini_core::diagnostics::{
     ExitCheckReport, NetworkDiagnosis, RepairReport, ServiceProbeResult, check_exit_ip,
     diagnose_network, generate_qr_svg, probe_service_pulse, repair_network,
 };
 use gudini_core::ping::{
-    DEFAULT_PING_CONCURRENCY, PingBatchResponse, PingBatchSlot, PingMode, PingResult,
-    build_singbox_ping_batch_config, ping_tls_handshake, probe_via_http_proxy,
+    DEFAULT_PING_CONCURRENCY, PingBatchResponse, PingMode, PingResult, ping_tls_handshake,
     run_parallel_with_limit,
 };
 use gudini_core::protocols::{
-    OutboundTarget, ParseContext, decode_subscription, fetch_subscription_url, is_subscription_url,
-    parse_node,
+    ParseContext, decode_subscription, fetch_subscription_url, is_subscription_url, parse_node,
 };
 use gudini_core::routing::{
     AppEntry, PROXY_GUARD_FILE_NAME, SmartPreset, build_smart_preset, discover_running_apps,
     hash_app_path,
 };
-use gudini_core::service_ipc::{SERVICE_PIPE_NAME, ServiceRequest, ServiceResponse, send_service_request};
+use gudini_core::service_ipc::{
+    SERVICE_PIPE_NAME, ServiceRequest, ServiceResponse, send_service_request,
+};
 use gudini_core::state::AppSnapshot;
-use gudini_core::storage::{BackupData, Profile, ProfileLibrary, pack_backup, save_library, unpack_backup};
+use gudini_core::storage::{
+    BackupData, Profile, ProfileLibrary, pack_backup, save_library, unpack_backup,
+};
 use serde::Serialize;
 use tauri::State;
 use tauri::ipc::Response as IpcResponse;
@@ -107,6 +109,7 @@ pub async fn get_profiles(runtime: State<'_, AppRuntime>) -> Result<Vec<ProfileD
 #[tauri::command]
 pub async fn get_servers(runtime: State<'_, AppRuntime>) -> Result<Vec<ServerItemDto>, String> {
     let lib = runtime.library.read().await;
+    let tls = runtime.prefs.read().await.PingMethod == 0;
     let latencies = runtime.latencies_ms.read().await;
     let Some(profile) = usize::try_from(lib.active)
         .ok()
@@ -132,7 +135,9 @@ pub async fn get_servers(runtime: State<'_, AppRuntime>) -> Result<Vec<ServerIte
             } else {
                 node.name.as_str()
             };
-            let (code, cleaned) = runtime.flags.detect_country_with_host(title_source, &node.host);
+            let (code, cleaned) = runtime
+                .flags
+                .detect_country_with_host(title_source, &node.host);
             let accent = runtime.flags.accent_for(&code);
             let lat = latencies.get(&node.favorite_key).copied().flatten();
             let fav = profile.favorites.contains(&node.favorite_key);
@@ -153,7 +158,7 @@ pub async fn get_servers(runtime: State<'_, AppRuntime>) -> Result<Vec<ServerIte
                 raw_uri: raw.clone(),
                 accent_hex: accent.hex,
                 latency_ms: lat,
-                udp_only: node.protocol.is_udp_only(),
+                udp_only: tls && node.protocol.is_udp_only(),
                 favorite: fav,
                 active: idx as i32 == profile.index,
             });
@@ -192,8 +197,8 @@ pub async fn select_server(
 ) -> Result<(), String> {
     let updated: ProfileLibrary = {
         let mut lib = runtime.library.write().await;
-        let active_idx = usize::try_from(lib.active)
-            .map_err(|_| "Нет активного профиля.".to_owned())?;
+        let active_idx =
+            usize::try_from(lib.active).map_err(|_| "Нет активного профиля.".to_owned())?;
         let profile = lib
             .items
             .get_mut(active_idx)
@@ -274,6 +279,8 @@ pub async fn import_subscription(
                 .enumerate()
                 .find(|(_, p)| p.input == trimmed)
             {
+                existing.index = retained_index(existing, &fetched.nodes);
+                existing.retry_after = 0;
                 existing.list = fetched.nodes;
                 if let Some(title) = fetched.title {
                     existing.title = title;
@@ -320,7 +327,8 @@ pub async fn import_subscription(
         return Ok(count);
     }
 
-    let nodes = decode_subscription(trimmed, &ParseContext::default()).map_err(|e| e.to_string())?;
+    let nodes =
+        decode_subscription(trimmed, &ParseContext::default()).map_err(|e| e.to_string())?;
     let count = nodes.len();
     let updated: ProfileLibrary = {
         let mut lib = runtime.library.write().await;
@@ -439,8 +447,18 @@ pub async fn save_settings(
     }
     let recommended = runtime.state.read().await.lite_recommended;
     let lite = settings.PerformanceMode.is_lite(recommended);
-    let was_lite = runtime.prefs.read().await.PerformanceMode.is_lite(recommended);
+    let was_lite = runtime
+        .prefs
+        .read()
+        .await
+        .PerformanceMode
+        .is_lite(recommended);
+    let changed = runtime.prefs.read().await.PingMethod != settings.PingMethod;
     *runtime.prefs.write().await = settings;
+    if changed {
+        runtime.latencies_ms.write().await.clear();
+        runtime.state.write().await.active_latency_ms = None;
+    }
     if lite != was_lite {
         use tauri::Manager;
         if let Some(window) = app.get_webview_window("main") {
@@ -456,9 +474,9 @@ pub async fn get_logs(runtime: State<'_, AppRuntime>) -> Result<Vec<LogEntry>, S
     if *runtime.using_service.read().await
         && let Ok(ServiceResponse::Logs { entries }) =
             send_service_request(SERVICE_PIPE_NAME, &ServiceRequest::GetLogs).await
-        {
-            return Ok(entries);
-        }
+    {
+        return Ok(entries);
+    }
     Ok(runtime.logs.read().await.entries())
 }
 
@@ -478,6 +496,15 @@ pub async fn ping_all_servers(
     expected_key: Option<String>,
     runtime: State<'_, AppRuntime>,
 ) -> Result<PingBatchResponse, String> {
+    measure(runtime.inner(), only_index, expected_key).await
+}
+
+pub(crate) async fn measure(
+    runtime: &AppRuntime,
+    only_index: Option<usize>,
+    expected_key: Option<String>,
+) -> Result<PingBatchResponse, String> {
+    let _guard = runtime.ping_gate.lock().await;
     let (items, legacy_hwid) = {
         let lib = runtime.library.read().await;
         let Some(p) = usize::try_from(lib.active)
@@ -507,7 +534,11 @@ pub async fn ping_all_servers(
         .enumerate()
         .filter(|(i, _)| only_index.is_none_or(|idx| idx == *i))
         .filter_map(|(i, raw)| parse_node(raw, &ctx).ok().map(|n| (i, n)))
-        .filter(|(_, n)| expected_key.as_ref().is_none_or(|key| key == &n.favorite_key))
+        .filter(|(_, n)| {
+            expected_key
+                .as_ref()
+                .is_none_or(|key| key == &n.favorite_key)
+        })
         .collect();
 
     let key_by_index: std::collections::HashMap<usize, String> = parsed_nodes
@@ -515,9 +546,7 @@ pub async fn ping_all_servers(
         .map(|(i, n)| (*i, n.favorite_key.clone()))
         .collect();
 
-    let singbox_exe = runtime.core_dir.join("sing-box.exe");
     let ping_mode = PingMode::from_i32(runtime.prefs.read().await.PingMethod);
-
     let extract_sni = |node: &gudini_core::protocols::ParsedNode| -> Option<String> {
         let query = node
             .canonical_uri
@@ -537,137 +566,38 @@ pub async fn ping_all_servers(
             .or_else(|| Some(node.host.clone()))
     };
 
-    // 1. Полноценный Core 204 батч-замер, если рядом есть `core/sing-box.exe`
-    let (results, method, warning) = if singbox_exe.exists() && ping_mode != PingMode::Tcp {
-        let mut slots = Vec::new();
-        let mut bridge_or_udp_indices = Vec::new();
-        for (idx, node) in &parsed_nodes {
-            if node.protocol.is_udp_only() {
-                bridge_or_udp_indices.push((*idx, true, None, None));
-                continue;
-            }
-            if let OutboundTarget::SingBox(val) = &node.outbound
-                && let Ok(listener) = std::net::TcpListener::bind("127.0.0.1:0")
-                    && let Ok(addr) = listener.local_addr() {
-                        drop(listener);
-                        slots.push((
-                            PingBatchSlot {
-                                index: *idx,
-                                tag: format!("n{idx}"),
-                                listen_port: addr.port(),
-                            },
-                            val.clone(),
-                        ));
-                        continue;
-                    }
-            let sni = extract_sni(node);
-            bridge_or_udp_indices.push((*idx, false, Some((node.host.clone(), node.port)), sni));
-        }
-
-        let mut core_results = Vec::new();
-        let batch_user = "gudini";
-        let batch_pass = uuid::Uuid::new_v4().simple().to_string();
-
-        if !slots.is_empty()
-            && let (Ok(cfg), Ok(job)) = (
-                build_singbox_ping_batch_config(&slots, batch_user, &batch_pass),
-                JobObject::new(),
-            ) {
-                let logs = std::sync::Arc::new(tokio::sync::RwLock::new(LogRingBuffer::default()));
-                let spawned = spawn_stdin_process(
-                    &singbox_exe,
-                    &["run", "-c", "stdin", "--disable-color"],
-                    Some(&runtime.core_dir),
-                    &cfg,
-                    &job,
-                    "sing-box-ping",
-                    logs,
+    let (results, method, warning) = if ping_mode != PingMode::Tcp {
+        let work: Vec<_> = parsed_nodes
+            .into_iter()
+            .map(|(idx, _)| (idx, items[idx].clone()))
+            .collect();
+        let limit = if runtime.state.read().await.lite_recommended {
+            2
+        } else {
+            4
+        };
+        let rt = runtime.clone();
+        let results = run_parallel_with_limit(work, limit, move |(index, uri)| {
+            let rt = rt.clone();
+            async move {
+                let latency_ms = tokio::time::timeout(
+                    std::time::Duration::from_secs(30),
+                    rt.probe_node(&uri, legacy_hwid, ping_mode),
                 )
-                .await;
-
-                if let Ok(mut child) = spawned {
-                    // Короткое ожидание готовности первого локального порта (до 1.5 сек).
-                    let probe_port = slots[0].0.listen_port;
-                    for _ in 0..30 {
-                        if tokio::net::TcpStream::connect(("127.0.0.1", probe_port))
-                            .await
-                            .is_ok()
-                        {
-                            break;
-                        }
-                        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-                    }
-
-                    let work: Vec<(usize, u16, String)> = slots
-                        .iter()
-                        .map(|(s, _)| (s.index, s.listen_port, batch_pass.clone()))
-                        .collect();
-
-                    core_results = run_parallel_with_limit(
-                        work,
-                        DEFAULT_PING_CONCURRENCY,
-                        move |(idx, port, pass)| async move {
-                            let ms = probe_via_http_proxy(
-                                port,
-                                Some(("gudini", &pass)),
-                                ping_mode,
-                                std::time::Duration::from_millis(4500),
-                            )
-                            .await;
-                            PingResult {
-                                index: idx,
-                                latency_ms: ms,
-                                udp_only: false,
-                                method: "core_204".to_owned(),
-                            }
-                        },
-                    )
-                    .await;
-
-                    let _ = child.kill().await;
-                    let _ = child.wait().await;
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .flatten();
+                PingResult {
+                    index,
+                    latency_ms,
+                    udp_only: false,
+                    method: "core_204".into(),
                 }
             }
-
-        // Остальные узлы (UDP-only или мосты без sing-box)
-        let extra = run_parallel_with_limit(
-            bridge_or_udp_indices,
-            DEFAULT_PING_CONCURRENCY,
-            |(idx, udp_only, hp, sni)| async move {
-                if udp_only {
-                    return PingResult {
-                        index: idx,
-                        latency_ms: None,
-                        udp_only: true,
-                        method: "udp".to_owned(),
-                    };
-                }
-                let ms = match hp {
-                    Some((host, port)) => {
-                        ping_tls_handshake(
-                            &host,
-                            port,
-                            sni.as_deref(),
-                            std::time::Duration::from_millis(3500),
-                        )
-                        .await
-                    }
-                    None => None,
-                };
-                PingResult {
-                    index: idx,
-                    latency_ms: ms,
-                    udp_only: false,
-                    method: "tls".to_owned(),
-                }
-            },
-        )
+        })
         .await;
-
-        let mut merged = core_results;
-        merged.extend(extra);
-        merged.sort_by_key(|r| r.index);
-        (merged, "core_204".to_owned(), None)
+        (results, "core_204".to_owned(), None)
     } else {
         // 2. Честный TLS ServerHello фоллбэк (пропускает локальный TCP SYN-ACK стороннего TUN).
         let work: Vec<(usize, String, u16, Option<String>, bool)> = parsed_nodes
@@ -707,32 +637,37 @@ pub async fn ping_all_servers(
         )
         .await;
 
-        let warn = if !singbox_exe.exists() {
-            Some("Ядра в core/ не найдены — показан реальный TLS ServerHello отклик узлов.".to_owned())
-        } else {
-            None
-        };
-        (tls_results, "tls".to_owned(), warn)
+        (
+            tls_results,
+            "tls".to_owned(),
+            Some("TLS измеряет отклик сервера без проверки доступа через VPN.".to_owned()),
+        )
     };
 
+    if PingMode::from_i32(runtime.prefs.read().await.PingMethod) != ping_mode {
+        return Ok(PingBatchResponse {
+            results: Vec::new(),
+            method,
+            warning: None,
+        });
+    }
+    // Lock library before latency cache, as in get_servers.
+    let lib = runtime.library.read().await;
     let mut lat_map = runtime.latencies_ms.write().await;
     for r in &results {
         if let Some(key) = key_by_index.get(&r.index) {
             lat_map.insert(key.clone(), r.latency_ms);
         }
     }
-    let active_lat = {
-        let lib = runtime.library.read().await;
-        usize::try_from(lib.active)
-            .ok()
-            .and_then(|i| lib.items.get(i))
-            .and_then(|p| usize::try_from(p.index).ok())
-            .and_then(|idx| key_by_index.get(&idx))
-            .and_then(|k| lat_map.get(k).copied().flatten())
-    };
-    drop(lat_map);
-    if active_lat.is_some() {
-        runtime.state.write().await.active_latency_ms = active_lat.map(|v| v as i32);
+    if let Some(profile) = lib.items.get(lib.active as usize) {
+        let idx = profile.index.max(0) as usize;
+        let current = profile.list.get(idx).unwrap_or(&profile.input);
+        if key_by_index.contains_key(&idx) && items.get(idx) == Some(current) {
+            let latency = lat_map.get(&key_by_index[&idx]).copied().flatten();
+            drop(lat_map);
+            drop(lib);
+            runtime.state.write().await.active_latency_ms = latency.map(|v| v as i32);
+        }
     }
 
     Ok(PingBatchResponse {
@@ -765,9 +700,9 @@ pub async fn repair_network_cmd(runtime: State<'_, AppRuntime>) -> Result<Repair
             },
         )
         .await
-        {
-            return Ok(report);
-        }
+    {
+        return Ok(report);
+    }
     repair_network(&guard_path).map_err(|e| e.to_string())
 }
 
@@ -802,8 +737,15 @@ pub async fn check_clipboard_import(
 }
 
 #[tauri::command]
-pub async fn copy_terminal_proxy(shell: Option<String>, runtime: State<'_, AppRuntime>) -> Result<String, String> {
-    let port = runtime.state.read().await.mixed_port
+pub async fn copy_terminal_proxy(
+    shell: Option<String>,
+    runtime: State<'_, AppRuntime>,
+) -> Result<String, String> {
+    let port = runtime
+        .state
+        .read()
+        .await
+        .mixed_port
         .ok_or("Сначала подключитесь к серверу Gudini.")?;
     let addr = format!("http://127.0.0.1:{port}");
     let text = match shell.as_deref() {
@@ -842,14 +784,15 @@ pub fn get_core_binaries_status_cmd(runtime: State<'_, AppRuntime>) -> Vec<CoreB
 
     let manifest_path = runtime.core_dir.join("manifest.json");
     if let Ok(raw) = std::fs::read_to_string(&manifest_path)
-        && let Ok(entries) = serde_json::from_str::<Vec<CoreManifestEntry>>(&raw) {
-            for e in entries {
-                expected.insert(
-                    e.kind.file_name().to_owned(),
-                    e.sha256.trim().to_ascii_lowercase(),
-                );
-            }
+        && let Ok(entries) = serde_json::from_str::<Vec<CoreManifestEntry>>(&raw)
+    {
+        for e in entries {
+            expected.insert(
+                e.kind.file_name().to_owned(),
+                e.sha256.trim().to_ascii_lowercase(),
+            );
         }
+    }
 
     [
         CoreBinaryKind::SingBox,
@@ -908,8 +851,8 @@ pub fn install_service_elevated(runtime: State<'_, AppRuntime>) -> Result<(), St
 pub async fn toggle_favorite(index: usize, runtime: State<'_, AppRuntime>) -> Result<bool, String> {
     let (updated, now_fav) = {
         let mut lib = runtime.library.write().await;
-        let active_idx = usize::try_from(lib.active)
-            .map_err(|_| "Нет активного профиля.".to_owned())?;
+        let active_idx =
+            usize::try_from(lib.active).map_err(|_| "Нет активного профиля.".to_owned())?;
         let profile = lib
             .items
             .get_mut(active_idx)
@@ -943,7 +886,151 @@ pub async fn toggle_favorite(index: usize, runtime: State<'_, AppRuntime>) -> Re
 }
 
 #[tauri::command]
-pub async fn refresh_profile(index: usize, runtime: State<'_, AppRuntime>) -> Result<usize, String> {
+pub async fn refresh_profile(
+    index: usize,
+    runtime: State<'_, AppRuntime>,
+) -> Result<usize, String> {
+    refresh_one(runtime.inner(), index, false).await
+}
+
+fn due(p: &Profile, now: i64) -> bool {
+    is_subscription_url(&p.input) && p.next_refresh <= now && p.retry_after <= now
+}
+
+fn retained_index(profile: &Profile, nodes: &[String]) -> i32 {
+    let Some(old) = profile.list.get(profile.index as usize) else {
+        return 0;
+    };
+    nodes
+        .iter()
+        .position(|u| u == old)
+        .or_else(|| {
+            let key = gudini_core::storage::favorite_key(old).ok()?;
+            nodes
+                .iter()
+                .position(|u| gudini_core::storage::favorite_key(u).ok().as_ref() == Some(&key))
+        })
+        .unwrap_or(0) as i32
+}
+
+fn ticks_after(seconds: i64) -> i64 {
+    gudini_core::storage::unix_secs_to_dotnet_ticks(
+        (crate::orchestrator::now_ms() / 1000) as i64 + seconds,
+    )
+    .unwrap_or_default()
+}
+
+pub(crate) fn start_automation(runtime: AppRuntime, app: tauri::AppHandle) {
+    use tauri::Emitter;
+    tauri::async_runtime::spawn(async move {
+        let start =
+            runtime.prefs.read().await.AutoConnect && runtime.active_uri_and_hwid().await.is_ok();
+        if start {
+            let ok = runtime.connect().await.is_ok();
+            runtime.logs.write().await.push(
+                "startup",
+                if ok {
+                    "Автоподключение выполнено"
+                } else {
+                    "Не удалось подключиться при запуске"
+                },
+                crate::orchestrator::now_ms(),
+            );
+            let _ = app.emit("catalog-changed", ());
+        }
+        loop {
+            if runtime.prefs.read().await.AutoSubscriptions {
+                let indices: Vec<_> = runtime
+                    .library
+                    .read()
+                    .await
+                    .items
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, p)| due(p, ticks_after(0)))
+                    .map(|(i, _)| i)
+                    .collect();
+                for index in indices {
+                    if !runtime.prefs.read().await.AutoSubscriptions {
+                        break;
+                    }
+                    let message = match refresh_one(&runtime, index, true).await {
+                        Ok(0) => continue,
+                        Ok(_) => {
+                            let _ = app.emit("catalog-changed", ());
+                            "Подписка обновлена"
+                        }
+                        Err(_) => "Не удалось автоматически обновить подписку",
+                    };
+                    runtime.logs.write().await.push(
+                        "subscription",
+                        message,
+                        crate::orchestrator::now_ms(),
+                    );
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+        }
+    });
+}
+
+#[test]
+fn refresh_schedule_and_selection() {
+    let mut p = Profile {
+        input: "https://example.org/sub".into(),
+        list: vec!["a".into(), "b".into()],
+        index: 1,
+        next_refresh: 10,
+        ..Default::default()
+    };
+    assert!(!due(&p, 9));
+    assert!(due(&p, 10));
+    p.retry_after = 20;
+    assert!(!due(&p, 19));
+    assert!(due(&p, 20));
+    p.input = "vless://example".into();
+    assert!(!due(&p, 100));
+    assert_eq!(retained_index(&p, &["b".into(), "a".into()]), 0);
+    assert_eq!(retained_index(&p, &["c".into(), "a".into(), "b".into()]), 2);
+}
+
+#[cfg(all(test, windows))]
+#[tokio::test]
+#[ignore = "Explicit local subscription audit only. Uses real network and existing profile."]
+async fn audit_saved_subscription() {
+    use gudini_core::storage::{DataPaths, Edition};
+    if std::env::var("GUDINI_LOCAL_AUDIT").as_deref() != Ok("1") {
+        return;
+    }
+    let paths = DataPaths::resolve(Edition::Installed).unwrap();
+    let mut runtime = AppRuntime::from_paths(paths);
+    runtime.core_dir =
+        std::path::PathBuf::from(std::env::var_os("ProgramFiles").unwrap()).join("Gudini/core");
+    assert!(runtime.core_dir.join("sing-box.exe").exists());
+    runtime.prefs.write().await.Network.AdapterFallback =
+        std::env::var("GUDINI_AUDIT_FALLBACK").as_deref() == Ok("1");
+    for mode in [1, 2, 0] {
+        runtime.prefs.write().await.PingMethod = mode;
+        let batch = measure(&runtime, None, None).await.unwrap();
+        assert!(!batch.results.is_empty());
+        let failed: Vec<_> = batch
+            .results
+            .iter()
+            .filter(|r| r.latency_ms.is_none())
+            .map(|r| r.index + 1)
+            .collect();
+        println!(
+            "QA mode={mode} total={} missing={failed:?}",
+            batch.results.len()
+        );
+        if mode != 0 {
+            assert!(batch.results.iter().all(|r| r.method == "core_204"))
+        }
+    }
+}
+
+async fn refresh_one(runtime: &AppRuntime, index: usize, auto: bool) -> Result<usize, String> {
+    let _guard = runtime.refresh_gate.lock().await;
     let url = {
         let lib = runtime.library.read().await;
         let profile = lib
@@ -953,20 +1040,35 @@ pub async fn refresh_profile(index: usize, runtime: State<'_, AppRuntime>) -> Re
         if !is_subscription_url(&profile.input) {
             return Err("Этот профиль не является обновляемой HTTPS-подпиской.".to_owned());
         }
+        if auto && !due(profile, ticks_after(0)) {
+            return Ok(0);
+        }
         profile.input.clone()
     };
 
-    let fetched = fetch_subscription_url(&url)
-        .await
-        .map_err(|e| e.to_string())?;
-    let count = fetched.nodes.len();
-
-    let updated = {
-        let mut lib = runtime.library.write().await;
+    let fetched = fetch_subscription_url(&url).await;
+    if auto && !runtime.prefs.read().await.AutoSubscriptions {
+        return Ok(0);
+    }
+    let (updated, count) = {
+        let mut current = runtime.library.write().await;
+        let mut lib = current.clone();
         let profile = lib
             .items
             .get_mut(index)
+            .filter(|p| p.input == url)
             .ok_or_else(|| "Профиль не найден.".to_owned())?;
+        let fetched = match fetched {
+            Ok(f) if !f.nodes.is_empty() => f,
+            _ => {
+                profile.retry_after = ticks_after(900);
+                *current = lib;
+                return Err("Не удалось обновить подписку. Сохранены предыдущие серверы.".into());
+            }
+        };
+        let count = fetched.nodes.len();
+        profile.retry_after = 0;
+        profile.index = retained_index(profile, &fetched.nodes);
         profile.list = fetched.nodes;
         if let Some(title) = fetched.title {
             profile.title = title;
@@ -976,12 +1078,10 @@ pub async fn refresh_profile(index: usize, runtime: State<'_, AppRuntime>) -> Re
         profile.total = fetched.total;
         profile.expires = fetched.expires;
         profile.next_refresh = fetched.next_refresh;
-        if profile.index < 0 || profile.index as usize >= profile.list.len() {
-            profile.index = 0;
-        }
-        lib.clone()
+        save_library(&runtime.paths, &lib).map_err(|e| e.to_string())?;
+        *current = lib.clone();
+        (lib, count)
     };
-    save_library(&runtime.paths, &updated).map_err(|e| e.to_string())?;
     let mut st = runtime.state.write().await;
     AppRuntime::apply_active_server_metadata(&mut st, &updated, &runtime.flags);
     Ok(count)
@@ -1042,9 +1142,7 @@ pub async fn probe_services_cmd(
 }
 
 #[tauri::command]
-pub async fn check_exit_ip_cmd(
-    runtime: State<'_, AppRuntime>,
-) -> Result<ExitCheckReport, String> {
+pub async fn check_exit_ip_cmd(runtime: State<'_, AppRuntime>) -> Result<ExitCheckReport, String> {
     let proxy_port = runtime.state.read().await.mixed_port;
     Ok(check_exit_ip(proxy_port).await)
 }
